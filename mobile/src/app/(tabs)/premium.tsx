@@ -13,7 +13,7 @@ import { theme } from '@/lib/theme';
 const BENEFITS = [
   { t: 'Análisis avanzado con IA', d: 'En ligas destacadas y el Mundial 2026.' },
   { t: 'Top AI sin límite', d: 'Las mejores predicciones de alta confianza, sin tope diario.' },
-  { t: 'Mercados completos', d: 'Córners, faltas, tarjetas, remates, goles y ambos marcan con riesgo y cuota.' },
+  { t: 'Estadísticas proyectadas', d: 'Córners, faltas, tarjetas, remates, goles y ambos marcan con la probabilidad estimada por la IA.' },
   { t: 'Análisis y tendencia', d: 'Explicación de cada pronóstico + tendencia de gol.' },
   { t: 'Sin publicidad', d: 'Experiencia limpia y enfocada.' },
 ];

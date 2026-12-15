@@ -131,6 +131,10 @@ export default function MatchDetail() {
 
             {/* Detalle del modelo (1X2, marcador, 2ª opinión) — básico, siempre visible */}
             <PredictionCard prediction={prediction.data} />
+
+            <Muted style={{ fontSize: 11, textAlign: 'center', marginTop: 4 }}>
+              Contenido informativo de análisis deportivo. No promovemos ni gestionamos apuestas. +18.
+            </Muted>
           </>
         ) : (
           <Card><Empty>Sin predicción disponible.</Empty></Card>

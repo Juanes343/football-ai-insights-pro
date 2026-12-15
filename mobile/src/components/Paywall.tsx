@@ -6,7 +6,7 @@ import { theme } from '@/lib/theme';
 
 export function PaywallCard({
   title = 'Contenido Premium',
-  subtitle = 'Los mercados (córners, faltas, tarjetas, remates), el análisis y el Top AI son exclusivos de ProSoccer AI Premium.',
+  subtitle = 'Las estadísticas proyectadas (córners, faltas, tarjetas, remates), el análisis y el Top AI son exclusivos de ProSoccer AI Premium.',
 }: {
   title?: string;
   subtitle?: string;

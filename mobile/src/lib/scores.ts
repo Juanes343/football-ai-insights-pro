@@ -24,10 +24,17 @@ export function topScorelines(homeXg: number, awayXg: number, n = 3, maxGoals = 
 /** Traduce el consejo de API-Football (viene en inglés) al español. */
 export function translateAdvice(advice: string): string {
   if (!advice) return advice;
-  let t = advice;
-  t = t.replace(/Combo Double chance/gi, 'Combo doble oportunidad');
-  t = t.replace(/Double chance/gi, 'Doble oportunidad');
-  t = t.replace(/Winner/gi, 'Ganador');
+  // Se expresa como lectura del partido, no con términos de casas de apuestas
+  // ("Double chance" → "X no pierde"), por la política de anuncios.
+  let t = advice.trim();
+  t = t.replace(/^Combo\s+/i, '');
+  t = t.replace(/Double chance\s*:\s*draw\s+or\s+(.+?)(?=\s+and\b|$)/i, '$1 no pierde (gana o empata)');
+  t = t.replace(/Double chance\s*:\s*(.+?)\s+or\s+draw\b/i, '$1 no pierde (gana o empata)');
+  t = t.replace(/Double chance\s*:\s*(.+?)\s+or\s+(.+?)(?=\s+and\b|$)/i, 'Habrá ganador: $1 o $2');
+  t = t.replace(/Winner\s*:\s*/i, 'Favorito: ');
+  t = t.replace(/\btarget\s+/gi, '');
+  t = t.replace(/\bover\s+(\d+(?:\.\d+)?)/gi, 'más de $1 goles');
+  t = t.replace(/\bunder\s+(\d+(?:\.\d+)?)/gi, 'menos de $1 goles');
   t = t.replace(/No predictions available/gi, 'Sin predicción disponible');
   t = t.replace(/\+\s*(\d+(?:\.\d+)?)\s*goals?/gi, 'más de $1 goles');
   t = t.replace(/-\s*(\d+(?:\.\d+)?)\s*goals?/gi, 'menos de $1 goles');

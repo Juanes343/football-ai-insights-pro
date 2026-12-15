@@ -77,7 +77,7 @@ export function PredictionCard({ prediction: p, accent }: { prediction: Predicti
       {/* Consejo */}
       {p.advice ? (
         <View style={styles.advice}>
-          <Muted>Consejo</Muted>
+          <Muted>Lectura del partido</Muted>
           <Text style={styles.adviceText}>{translateAdvice(p.advice)}</Text>
         </View>
       ) : null}

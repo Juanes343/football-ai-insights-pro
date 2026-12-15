@@ -83,9 +83,10 @@ export function buildMarkets(p: Params): MarketsResult {
 
   // ── Doble oportunidad ──
   const dc = [
-    { label: `Doble oportunidad: ${p.homeName} o empate`, prob: p.homeWinProb + p.drawProb },
-    { label: `Doble oportunidad: ${p.homeName} o ${p.awayName}`, prob: p.homeWinProb + p.awayWinProb },
-    { label: `Doble oportunidad: empate o ${p.awayName}`, prob: p.drawProb + p.awayWinProb },
+    // Redactado como lectura del partido (no como término de casas de apuestas).
+    { label: `${p.homeName} no pierde (gana o empata)`, prob: p.homeWinProb + p.drawProb },
+    { label: `Habrá ganador (${p.homeName} o ${p.awayName})`, prob: p.homeWinProb + p.awayWinProb },
+    { label: `${p.awayName} no pierde (gana o empata)`, prob: p.drawProb + p.awayWinProb },
   ].sort((a, b) => b.prob - a.prob)[0];
   markets.push({
     key: 'double_chance',
@@ -94,7 +95,7 @@ export function buildMarkets(p: Params): MarketsResult {
     probability: dc.prob,
     risk: risk(dc.prob),
     odds: odds(dc.prob),
-    explanation: 'Cubre dos de los tres resultados posibles: opción más segura.',
+    explanation: 'Agrupa dos de los tres resultados posibles, por eso su probabilidad es más alta.',
   });
 
   // ── Goles: over/under 2.5 y 1.5 (elige el lado más probable) ──
