@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from app.models.schemas import PredictionRequest, PredictionResponse
-from app.models.predictor import predictor
+from app.models.predictor import predictor, MODEL_VERSION
 import logging
 
 logger = logging.getLogger(__name__)
@@ -18,13 +18,24 @@ async def predict(request: PredictionRequest):
 
 
 @router.post("/train")
-async def train(background_tasks: BackgroundTasks, data: list[dict]):
+async def train(background_tasks: BackgroundTasks, data: list[dict] = []):
     background_tasks.add_task(_do_train, data)
     return {"message": "Training started in background"}
 
 
 def _do_train(data: list[dict]):
-    result = predictor.retrain(data)
+    training = data
+    if not training:
+        # Llamada sin dataset (ej. reentrenamiento automático semanal, ver scheduler.service.ts):
+        # construir el dataset internamente en vez de depender de que alguien lo envíe por HTTP.
+        try:
+            import train_model
+            logger.info("POST /api/train sin datos: construyendo dataset internamente...")
+            training = train_model.build_training_dataset()
+        except Exception as e:
+            logger.error("No se pudo construir el dataset de entrenamiento: %s", e)
+            return
+    result = predictor.retrain(training)
     logger.info("Training result: %s", result)
 
 
@@ -33,5 +44,5 @@ async def health():
     return {
         "status": "ok",
         "model_loaded": predictor.model is not None,
-        "model_version": "1.0.0",
+        "model_version": MODEL_VERSION,
     }

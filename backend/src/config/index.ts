@@ -70,9 +70,10 @@ export const config = {
       liveMatches: 60,       // 60 seconds (antes 30s: cada consulta en vivo gasta 1 llamada del API)
       fixtures: 300,         // 5 minutes
       standings: 900,        // 15 minutes
-      teamStats: 1800,       // 30 minutes
+      teamStats: 21600,      // 6 hours (forma, H2H, bajas: solo cambian cuando el equipo juega)
       predictions: 3600,     // 1 hour
       leagues: 86400,        // 24 hours
+      odds: 1800,            // 30 minutes (las cuotas cambian más rápido que una predicción cacheada)
     },
   },
   // Control del consumo de API-Football (plan Pro: 7.500 llamadas/día).
@@ -97,4 +98,11 @@ export const config = {
   // Mínimo de partidos con predicción en las próximas 24h. Si las ligas destacadas no
   // alcanzan (ej. parones), se completa con otras ligas hasta este número.
   minDailyPredictions: parseInt(process.env.MIN_DAILY_PREDICTIONS || '15'),
+  // Pesos del ensamblaje de predicciones (ver predictions.service.ts). Se normalizan solo entre
+  // las fuentes disponibles para cada partido (ej. si no hay odds, se reparte entre api/model).
+  ensemble: {
+    weightApi: parseFloat(process.env.ENSEMBLE_WEIGHT_API || '0.4'),
+    weightModel: parseFloat(process.env.ENSEMBLE_WEIGHT_MODEL || '0.4'),
+    weightMarket: parseFloat(process.env.ENSEMBLE_WEIGHT_MARKET || '0.2'),
+  },
 };

@@ -16,6 +16,8 @@ const COMP_LABELS: Record<keyof PredictionComparison, string> = {
 
 export function PredictionCard({ prediction: p, accent }: { prediction: Prediction; accent?: 'cyan' | 'gold' }) {
   const isApi = p.provider === 'api';
+  // 'ensemble': mezcla de nuestro modelo + predicción de API-Football + mercado (backend v4)
+  const isEnsemble = p.provider === 'ensemble';
   const rows = [
     { label: 'Gana local', value: Math.round(p.homeWinProb * 100), color: theme.colors.green },
     { label: 'Empate', value: Math.round(p.drawProb * 100), color: theme.colors.yellow },
@@ -29,7 +31,7 @@ export function PredictionCard({ prediction: p, accent }: { prediction: Predicti
   return (
     <Card accent={accent}>
       <View style={styles.headerRow}>
-        <Text style={styles.cardTitle}>{isApi ? 'Predicción API-Football' : 'Predicción IA propia'}</Text>
+        <Text style={styles.cardTitle}>{isApi ? 'Predicción API-Football' : isEnsemble ? 'Predicción IA combinada' : 'Predicción IA propia'}</Text>
       </View>
 
       {/* Resultado */}
@@ -104,7 +106,7 @@ export function PredictionCard({ prediction: p, accent }: { prediction: Predicti
         </View>
       ) : null}
 
-      <Text style={styles.source}>{isApi ? 'Fuente: API-Football' : `Nuestro modelo ${p.modelVersion ?? ''}`}</Text>
+      <Text style={styles.source}>{isApi ? 'Fuente: API-Football' : isEnsemble ? `Combina nuestro modelo ${p.modelVersion ?? ''} con otras fuentes` : `Nuestro modelo ${p.modelVersion ?? ''}`}</Text>
     </Card>
   );
 }

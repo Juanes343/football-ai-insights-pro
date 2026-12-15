@@ -54,11 +54,24 @@ class APIFootballService {
     }
   }
 
+  // Peticiones en curso: si llegan dos iguales a la vez (antes de que la caché se llene),
+  // la segunda espera a la primera en vez de gastar otra llamada.
+  private inFlight = new Map<string, Promise<unknown>>();
+
   private async get<T>(endpoint: string, params: Record<string, unknown> = {}, ttl?: number): Promise<T> {
     const cacheKey = `api-football:${endpoint}:${JSON.stringify(params)}`;
     const cached = await cacheService.get<T>(cacheKey);
     if (cached) return cached;
 
+    const pending = this.inFlight.get(cacheKey);
+    if (pending) return pending as Promise<T>;
+
+    const request = this.fetch<T>(endpoint, params, cacheKey, ttl).finally(() => this.inFlight.delete(cacheKey));
+    this.inFlight.set(cacheKey, request);
+    return request;
+  }
+
+  private async fetch<T>(endpoint: string, params: Record<string, unknown>, cacheKey: string, ttl?: number): Promise<T> {
     const { data, headers } = await this.client.get(endpoint, { params });
     this.trackQuota(headers as Record<string, any>);
 
@@ -115,6 +128,12 @@ class APIFootballService {
     return Array.isArray(res) && res.length > 0 ? res[0] : null;
   }
 
+  /** Cuotas de casas de apuestas para un partido (para calibrar/ensamblar con nuestra predicción). */
+  async getOdds(fixtureId: number) {
+    const res = await this.get<unknown[]>('/odds', { fixture: fixtureId }, config.cache.ttl.odds);
+    return Array.isArray(res) && res.length > 0 ? res[0] : null;
+  }
+
   async getLeagues(params: Record<string, unknown> = {}) {
     return this.get<unknown[]>('/leagues', { current: true, ...params }, config.cache.ttl.leagues);
   }
@@ -137,6 +156,11 @@ class APIFootballService {
 
   async getTopScorers(leagueId: number, season: number) {
     return this.get<unknown[]>('/players/topscorers', { league: leagueId, season }, config.cache.ttl.teamStats);
+  }
+
+  /** Bajas (lesiones/sanciones) de AMBOS equipos para un partido concreto: 1 sola llamada. */
+  async getFixtureInjuries(fixtureId: number) {
+    return this.get<unknown[]>('/injuries', { fixture: fixtureId }, config.cache.ttl.teamStats);
   }
 
   async getPlayerInjuries(teamId: number) {

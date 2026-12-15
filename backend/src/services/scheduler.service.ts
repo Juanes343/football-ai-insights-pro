@@ -110,6 +110,10 @@ export function startSchedulers() {
     }, 6 * 3_600_000)
   );
 
+  // Nota: no hay reentrenamiento automático. En Render (plan gratis) el disco es efímero
+  // (un modelo reentrenado se pierde al reiniciar) y el timer se reinicia en cada deploy.
+  // Se entrena en local con `python train_model.py` y se sube models_saved/ al repo.
+
   logger.info(`Started ${intervals.length} background schedulers`);
 }
 
@@ -163,9 +167,14 @@ async function upsertMatchesFromAPI(fixtures: any[]) {
   }
 }
 
+// Máximo de partidos por corrida (cada 6h) a los que se les piden estadísticas al API.
+const STATS_PER_RUN = 40;
+
 async function updateFinishedMatchPredictions() {
+  // Solo partidos terminados que aún tienen predicciones sin evaluar (antes se cargaban
+  // todos los partidos terminados de la BD en cada corrida).
   const finished = await prisma.match.findMany({
-    where: { status: MatchStatus.FINISHED },
+    where: { status: MatchStatus.FINISHED, predictions: { some: { wasCorrect: null } } },
     include: { predictions: { where: { wasCorrect: null } } },
   });
 
@@ -181,5 +190,77 @@ async function updateFinishedMatchPredictions() {
       const wasCorrect = pred.predictedOutcome === actualOutcome;
       await aiService.updatePredictionResult(pred.id, actualOutcome, wasCorrect);
     }
+  }
+
+  // Guardar estadísticas avanzadas (una sola vez por partido) para construir histórico propio.
+  // Acotado para no agotar la cuota: solo partidos con predicción, terminados en los últimos
+  // 3 días, máximo STATS_PER_RUN por corrida (1 llamada al API cada uno).
+  if (apiFootballService.isQuotaLow()) return;
+  const needStats = await prisma.match.findMany({
+    where: {
+      status: MatchStatus.FINISHED,
+      statistics: null,
+      predictions: { some: {} },
+      kickoff: { gte: new Date(Date.now() - 3 * 24 * 3_600_000) },
+    },
+    orderBy: { kickoff: 'desc' },
+    take: STATS_PER_RUN,
+  });
+  for (const match of needStats) {
+    if (apiFootballService.isQuotaLow()) break;
+    await persistMatchStatistics(match.id, match.externalId);
+  }
+}
+
+/** Número parseado desde un string tipo "54%" o "12"; null si no es numérico. */
+function num(v: string | null | undefined): number | null {
+  if (v == null) return null;
+  const n = parseFloat(String(v).replace('%', ''));
+  return isNaN(n) ? null : n;
+}
+
+async function persistMatchStatistics(matchId: string, externalId: number) {
+  try {
+    const stats = (await matchesService.getMatchStatistics(externalId)) as
+      { type: string; homeValue: string | null; awayValue: string | null }[];
+    if (!Array.isArray(stats) || stats.length === 0) return;
+
+    const find = (type: string) => stats.find((s) => s.type === type);
+    const pair = (type: string) => {
+      const s = find(type);
+      return { home: num(s?.homeValue), away: num(s?.awayValue) };
+    };
+
+    const possession = pair('Ball Possession');
+    const shotsTotal = pair('Total Shots');
+    const shotsOnGoal = pair('Shots on Goal');
+    const corners = pair('Corner Kicks');
+    const fouls = pair('Fouls');
+    const yellow = pair('Yellow Cards');
+    const red = pair('Red Cards');
+    const offsides = pair('Offsides');
+    const passes = pair('Total passes');
+    const passAccuracy = pair('Passes %');
+    const xg = pair('expected_goals');
+
+    await prisma.matchStatistic.create({
+      data: {
+        matchId,
+        homePossession: possession.home, awayPossession: possession.away,
+        homeShotsTotal: shotsTotal.home, awayShotsTotal: shotsTotal.away,
+        homeShotsOnGoal: shotsOnGoal.home, awayShotsOnGoal: shotsOnGoal.away,
+        homeCorners: corners.home, awayCorners: corners.away,
+        homeFouls: fouls.home, awayFouls: fouls.away,
+        homeYellow: yellow.home, awayYellow: yellow.away,
+        homeRed: red.home, awayRed: red.away,
+        homeXg: xg.home, awayXg: xg.away,
+        homeOffsides: offsides.home, awayOffsides: offsides.away,
+        homePasses: passes.home, awayPasses: passes.away,
+        homePassAccuracy: passAccuracy.home, awayPassAccuracy: passAccuracy.away,
+        rawStats: stats as any,
+      },
+    });
+  } catch (err) {
+    logger.debug(`No se pudieron guardar estadísticas del partido ${externalId}:`, err);
   }
 }

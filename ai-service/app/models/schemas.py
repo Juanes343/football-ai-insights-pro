@@ -13,6 +13,7 @@ class PredictionRequest(BaseModel):
     headToHead: list[dict] = []
     homeTeamStats: Optional[dict] = None
     awayTeamStats: Optional[dict] = None
+    kickoff: Optional[str] = None
 
 
 class PredictionResponse(BaseModel):
@@ -24,6 +25,9 @@ class PredictionResponse(BaseModel):
     confidence: float
     expectedHomeGoals: Optional[float]
     expectedAwayGoals: Optional[float]
+    mostLikelyScore: Optional[str] = None
     btts: Optional[float]
     over25: Optional[float]
     modelVersion: str
+    modelWeight: Optional[float] = None
+    featureImportance: Optional[dict] = None

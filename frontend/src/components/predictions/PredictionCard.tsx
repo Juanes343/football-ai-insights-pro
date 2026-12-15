@@ -13,7 +13,8 @@ interface Props {
 export function PredictionCard({ prediction, compact }: Props) {
   const conf = getConfidenceBadge(prediction.confidence);
   const isApi = prediction.provider === 'api';
-  const sourceLabel = isApi ? 'Predicción API-Football' : 'Predicción IA propia';
+  const isEnsemble = prediction.provider === 'ensemble';
+  const sourceLabel = isApi ? 'Predicción API-Football' : isEnsemble ? 'Predicción IA combinada' : 'Predicción IA propia';
 
   const chartData = [
     { name: 'Gana local', value: Math.round(prediction.homeWinProb * 100), fill: '#22c55e' },
@@ -163,7 +164,7 @@ export function PredictionCard({ prediction, compact }: Props) {
 
         {/* Fuente */}
         <p className="text-[10px] text-muted-foreground text-right">
-          {isApi ? 'Fuente: API-Football' : `Nuestro modelo ${prediction.modelVersion ?? ''}`}
+          {isApi ? 'Fuente: API-Football' : isEnsemble ? `Combina nuestro modelo ${prediction.modelVersion ?? ''} con otras fuentes` : `Nuestro modelo ${prediction.modelVersion ?? ''}`}
         </p>
       </CardContent>
     </Card>

@@ -6,7 +6,29 @@ import { teamStatsService } from './teamStats.service';
 import { buildMarkets } from './markets.service';
 import { cacheService } from './cache.service';
 import { logger } from '../utils/logger';
+import { config } from '../config';
 import { PredictionOutcome } from '@prisma/client';
+
+type Probs3 = { home: number; draw: number; away: number };
+
+/**
+ * Las apps ya publicadas esperan secondOpinion plano ({ provider, homeWinProb, drawProb,
+ * awayWinProb, confidence, predictedOutcome }). Desde el ensamblaje v4 se guarda como
+ * { model, api, market }: se entrega la opinión de nuestro modelo en el formato antiguo.
+ */
+function legacySecondOpinion(so: any): any {
+  if (!so) return null;
+  if (!so.model) return so; // predicción antigua: ya está en formato plano
+  const m = so.model;
+  return {
+    provider: 'model',
+    homeWinProb: m.homeWinProb,
+    drawProb: m.drawProb,
+    awayWinProb: m.awayWinProb,
+    confidence: m.confidence,
+    predictedOutcome: m.predictedOutcome,
+  };
+}
 
 /**
  * Convierte una predicción (formato BD) al formato que espera el frontend:
@@ -25,13 +47,16 @@ export function serializePrediction(p: any): any {
     confidence: p.confidence,
     expectedHomeGoals: p.predictedHomeGoals ?? null,
     expectedAwayGoals: p.predictedAwayGoals ?? null,
+    mostLikelyScore: p.secondOpinion?.model?.mostLikelyScore ?? null,
     btts: p.bttsProb ?? null,
     over25: p.over25Prob ?? null,
     modelVersion: p.modelVersion ?? null,
     provider: p.provider ?? 'model',
     advice: p.advice ?? null,
     comparison: p.comparison ?? null,
-    secondOpinion: p.secondOpinion ?? null,
+    secondOpinion: legacySecondOpinion(p.secondOpinion),
+    // Desglose completo por fuente (modelo / API / mercado) para clientes nuevos.
+    sources: p.secondOpinion?.model ? p.secondOpinion : null,
     createdAt: p.createdAt,
     match: p.match
       ? {
@@ -72,8 +97,8 @@ class PredictionsService {
     const matchData = await matchesService.getMatchById(fixtureId);
     if (!matchData) return null;
 
-    // Dos fuentes en paralelo: predicción del API y nuestro modelo
-    const [apiRaw, our] = await Promise.all([
+    // Tres fuentes en paralelo: predicción del API, nuestro modelo, y cuotas/lesiones de mercado
+    const [apiRaw, our, oddsRaw, fixtureInjuries] = await Promise.all([
       apiFootballService.getApiPredictions(fixtureId).catch(() => null),
       aiService.getPrediction({
         matchId: fixtureId,
@@ -81,45 +106,56 @@ class PredictionsService {
         awayTeamId: matchData.awayTeam.externalId,
         leagueId: matchData.league.externalId,
         season: matchData.league.season,
+        kickoff: matchData.startTime,
       }),
+      apiFootballService.getOdds(fixtureId).catch(() => null),
+      apiFootballService.getFixtureInjuries(fixtureId).catch(() => []),
     ]);
+    const injuries = Array.isArray(fixtureInjuries) ? (fixtureInjuries as any[]) : [];
+    const homeInjuries = injuries.filter((i) => i.team?.id === matchData.homeTeam.externalId);
+    const awayInjuries = injuries.filter((i) => i.team?.id === matchData.awayTeam.externalId);
 
     const api = this.parseApiPrediction(apiRaw);
+    const market = this.parseOdds(oddsRaw);
     const ourOutcome = this.outcomeFromProbs(our.homeWinProb, our.drawProb, our.awayWinProb);
 
-    // Elegir fuente principal: API si tiene datos válidos (clubes), si no, nuestro modelo (Mundial)
-    let primaryProbs: { home: number; draw: number; away: number };
-    let provider: string;
-    let advice: string | null;
-    let comparison: any = null;
-    let secondOpinion: any = null;
-
+    // Ensamblaje ponderado entre las fuentes disponibles para este partido (nuestro modelo
+    // siempre está disponible; API-Football y el mercado de cuotas solo si trajeron datos válidos).
+    const sources: { name: string; w: number; p: Probs3 }[] = [
+      { name: 'model', w: config.ensemble.weightModel, p: { home: our.homeWinProb, draw: our.drawProb, away: our.awayWinProb } },
+    ];
     if (api.valid) {
-      primaryProbs = { home: api.homeWinProb, draw: api.drawProb, away: api.awayWinProb };
-      provider = 'api';
-      advice = api.advice;
-      comparison = api.comparison;
-      secondOpinion = {
-        provider: 'model',
-        homeWinProb: our.homeWinProb,
-        drawProb: our.drawProb,
-        awayWinProb: our.awayWinProb,
-        confidence: our.confidence,
-        predictedOutcome: ourOutcome,
-      };
-    } else {
-      primaryProbs = { home: our.homeWinProb, draw: our.drawProb, away: our.awayWinProb };
-      provider = 'model';
-      advice = our.analysisText ?? null;
-      // El API no tiene predicción (ej. Mundial): no hay segunda opinión externa
-      secondOpinion = null;
+      sources.push({ name: 'api', w: config.ensemble.weightApi, p: { home: api.homeWinProb, draw: api.drawProb, away: api.awayWinProb } });
     }
+    if (market) {
+      sources.push({ name: 'market', w: config.ensemble.weightMarket, p: market });
+    }
+    const blended = this.weightedAverageProbs(sources);
+
+    // Ajuste acotado por lesiones/ausencias (no entra al modelo de entrenamiento, solo al predecir)
+    const injuryAdj = this.computeInjuryAdjustment(homeInjuries, awayInjuries);
+    const primaryProbs = this.applyInjuryAdjustment(blended, injuryAdj);
+
+    const provider = sources.length > 1 ? 'ensemble' : 'model';
+    const advice = api.valid ? api.advice : (our.analysisText ?? null);
+    const comparison = api.valid ? api.comparison : null;
+    const secondOpinion = {
+      model: {
+        homeWinProb: our.homeWinProb, drawProb: our.drawProb, awayWinProb: our.awayWinProb,
+        confidence: our.confidence, predictedOutcome: ourOutcome, modelWeight: our.modelWeight,
+        mostLikelyScore: our.mostLikelyScore, featureImportance: our.featureImportance,
+      },
+      api: api.valid ? { homeWinProb: api.homeWinProb, drawProb: api.drawProb, awayWinProb: api.awayWinProb, advice: api.advice } : null,
+      market: market ?? null,
+    };
 
     const predictedOutcome = this.outcomeFromProbs(
       primaryProbs.home, primaryProbs.draw, primaryProbs.away,
     ) as PredictionOutcome;
     const confidence = Math.max(primaryProbs.home, primaryProbs.draw, primaryProbs.away);
-    const modelVersion = provider === 'api' ? 'api-1.0.0' : our.modelVersion;
+    // Se mantiene estable (no depende de qué fuentes se combinaron) para no romper la
+    // clave única (matchId, modelVersion) del upsert de abajo; "provider" ya distingue el caso.
+    const modelVersion = our.modelVersion;
 
     // Asegurar que el partido exista en la BD para poder guardar la predicción
     if (!match) {
@@ -336,6 +372,69 @@ class PredictionsService {
       advice,
       comparison: raw?.comparison ?? null,
     };
+  }
+
+  /**
+   * Convierte las cuotas 1X2 (Match Winner) de la primera casa de apuestas disponible
+   * en probabilidades implícitas normalizadas (removiendo el margen/overround de la casa).
+   * Devuelve null si el partido no tiene cuotas (frecuente en selecciones/amistosos).
+   */
+  private parseOdds(raw: any): Probs3 | null {
+    try {
+      const bookmakers = raw?.bookmakers;
+      if (!Array.isArray(bookmakers)) return null;
+
+      for (const bk of bookmakers) {
+        const bet = (bk.bets || []).find((b: any) => b.name === 'Match Winner' || b.id === 1);
+        if (!bet) continue;
+        const values = bet.values || [];
+        const homeOdd = parseFloat(values.find((v: any) => v.value === 'Home')?.odd);
+        const drawOdd = parseFloat(values.find((v: any) => v.value === 'Draw')?.odd);
+        const awayOdd = parseFloat(values.find((v: any) => v.value === 'Away')?.odd);
+        if (!homeOdd || !drawOdd || !awayOdd) continue;
+
+        const pHome = 1 / homeOdd;
+        const pDraw = 1 / drawOdd;
+        const pAway = 1 / awayOdd;
+        const total = pHome + pDraw + pAway; // > 1 por el margen de la casa
+        if (total <= 0) continue;
+        return { home: pHome / total, draw: pDraw / total, away: pAway / total };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Promedio ponderado de las probabilidades de varias fuentes, normalizado solo entre las disponibles. */
+  private weightedAverageProbs(sources: { name: string; w: number; p: Probs3 }[]): Probs3 {
+    const totalW = sources.reduce((s, x) => s + (x.w > 0 ? x.w : 0), 0) || 1;
+    return sources.reduce(
+      (acc, s) => {
+        const w = (s.w > 0 ? s.w : 0) / totalW;
+        return { home: acc.home + w * s.p.home, draw: acc.draw + w * s.p.draw, away: acc.away + w * s.p.away };
+      },
+      { home: 0, draw: 0, away: 0 } as Probs3,
+    );
+  }
+
+  /**
+   * Ajuste acotado (±3 puntos porcentuales) a favor del equipo con menos bajas por lesión/suspensión.
+   * Es una señal de calibración en el momento de predecir, no una feature de entrenamiento.
+   */
+  private computeInjuryAdjustment(homeInjuries: any[], awayInjuries: any[]): number {
+    const h = Array.isArray(homeInjuries) ? homeInjuries.length : 0;
+    const a = Array.isArray(awayInjuries) ? awayInjuries.length : 0;
+    const diff = Math.max(-5, Math.min(5, a - h)); // más bajas rivales favorecen al local
+    return diff * 0.006; // hasta ±0.03 con 5+ bajas de diferencia
+  }
+
+  private applyInjuryAdjustment(probs: Probs3, adj: number): Probs3 {
+    if (!adj) return probs;
+    const home = Math.max(0.01, probs.home + adj);
+    const away = Math.max(0.01, probs.away - adj);
+    const total = home + probs.draw + away;
+    return { home: home / total, draw: probs.draw / total, away: away / total };
   }
 
   async getTodayPredictions() {

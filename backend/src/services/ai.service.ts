@@ -3,6 +3,7 @@ import { config } from '../config';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
 import { apiFootballService } from './apiFootball.service';
+import { teamStatsService } from './teamStats.service';
 
 interface PredictionRequest {
   matchId: number;
@@ -10,6 +11,7 @@ interface PredictionRequest {
   awayTeamId: number;
   leagueId: number;
   season: number;
+  kickoff?: string;
 }
 
 interface PredictionResponse {
@@ -21,10 +23,12 @@ interface PredictionResponse {
   under25Prob: number;
   predictedHomeGoals: number;
   predictedAwayGoals: number;
+  mostLikelyScore: string | null;
   confidence: number;
   analysisText: string;
   featureImportance: Record<string, number>;
   modelVersion: string;
+  modelWeight: number;
 }
 
 class AIService {
@@ -37,11 +41,14 @@ class AIService {
 
   async getPrediction(request: PredictionRequest): Promise<PredictionResponse> {
     try {
-      // Enriquecer la petición con la forma reciente de cada equipo y el head-to-head.
-      const [homeLast, awayLast, h2h] = await Promise.all([
-        apiFootballService.getTeamLastMatches(request.homeTeamId, 10).catch(() => []),
-        apiFootballService.getTeamLastMatches(request.awayTeamId, 10).catch(() => []),
+      // Enriquecer la petición con la forma reciente de cada equipo, el head-to-head,
+      // y el perfil estadístico (córners/tiros/posesión) que ya calcula teamStatsService.
+      const [homeLast, awayLast, h2h, homeStats, awayStats] = await Promise.all([
+        apiFootballService.getTeamLastMatches(request.homeTeamId, 15).catch(() => []),
+        apiFootballService.getTeamLastMatches(request.awayTeamId, 15).catch(() => []),
         apiFootballService.getHeadToHead(request.homeTeamId, request.awayTeamId).catch(() => []),
+        teamStatsService.getTeamProfile(request.homeTeamId).catch(() => null),
+        teamStatsService.getTeamProfile(request.awayTeamId).catch(() => null),
       ]);
 
       const simplify = (arr: any[]) =>
@@ -50,6 +57,7 @@ class AIService {
           awayTeamId: f.teams?.away?.id,
           homeScore: f.goals?.home,
           awayScore: f.goals?.away,
+          date: f.fixture?.date,
         }));
 
       const payload = {
@@ -61,6 +69,9 @@ class AIService {
         homeLastMatches: simplify(homeLast as any[]),
         awayLastMatches: simplify(awayLast as any[]),
         headToHead: simplify(h2h as any[]),
+        kickoff: request.kickoff,
+        homeTeamStats: homeStats,
+        awayTeamStats: awayStats,
       };
 
       const { data } = await this.client.post('/predict', payload);
@@ -83,10 +94,12 @@ class AIService {
       under25Prob: d.over25 != null ? 1 - d.over25 : 0,
       predictedHomeGoals: d.expectedHomeGoals ?? 0,
       predictedAwayGoals: d.expectedAwayGoals ?? 0,
+      mostLikelyScore: d.mostLikelyScore ?? null,
       confidence: d.confidence,
       analysisText: `Predicción generada por el modelo ${d.modelVersion ?? '1.0.0'}.`,
-      featureImportance: {},
+      featureImportance: d.featureImportance ?? {},
       modelVersion: d.modelVersion ?? '1.0.0',
+      modelWeight: d.modelWeight ?? 0,
     };
   }
 
@@ -103,15 +116,18 @@ class AIService {
       under25Prob: 0.45,
       predictedHomeGoals: 1.4,
       predictedAwayGoals: 1.1,
+      mostLikelyScore: null,
       confidence: 0.45,
       analysisText: 'Prediction based on statistical model (AI service unavailable).',
       featureImportance: {},
       modelVersion: 'fallback-1.0.0',
+      modelWeight: 0,
     };
   }
 
   async triggerRetraining(): Promise<void> {
     try {
+      // Sin body: el ai-service construye el dataset internamente (ver routes.py _do_train).
       await this.client.post('/train');
       logger.info('AI retraining triggered');
     } catch (err) {

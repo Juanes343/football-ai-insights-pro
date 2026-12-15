@@ -8,7 +8,18 @@ Entrena el modelo XGBoost con histórico real de API-Football.
 - Reutiliza la misma función build_features del modelo, para que las
   features de entrenamiento coincidan exactamente con las de predicción.
 - Envía el dataset al servicio en ejecución (POST /api/train), que
-  entrena en segundo plano, actualiza el modelo en memoria y lo guarda.
+  entrena en segundo plano (con validación y gate, ver predictor.retrain),
+  actualiza el modelo en memoria y lo guarda si supera el gate de calidad.
+
+`build_training_dataset()` está separada de `main()` para que el propio
+ai-service pueda reconstruir el dataset internamente (reentrenamiento
+automático semanal, ver app/api/routes.py y scheduler.service.ts) sin
+depender de que alguien lo dispare manualmente vía este script.
+
+Nota: si no se ha corrido `backfill_stats.py` (Fase 4) todavía, no existe
+`data/fixture_stats_cache.json` y las features de posesión/tiros/córners
+(`*_diff`) quedan en 0 para todo el dataset — no es un bug, XGBoost
+simplemente no les dará peso hasta que exista el caché.
 
 Uso:
     .venv/Scripts/python.exe train_model.py
@@ -27,6 +38,32 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from app.models.predictor import build_features  # noqa: E402
+
+STATS_CACHE_PATH = os.path.join(os.path.dirname(__file__), "data", "fixture_stats_cache.json")
+ROLLING_STATS_WINDOW = 6  # mismo tamaño de muestra que teamStats.service.ts (últimos 6 partidos)
+
+
+def _load_stats_cache() -> dict:
+    if os.path.exists(STATS_CACHE_PATH):
+        with open(STATS_CACHE_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def _rolling_team_profile(stats_history: list[dict]) -> dict | None:
+    """Promedia las últimas ROLLING_STATS_WINDOW estadísticas propias del equipo
+    (point-in-time: solo las anteriores al partido a predecir), igual que
+    teamStatsService.getTeamProfile en el backend."""
+    recent = [s for s in stats_history[-ROLLING_STATS_WINDOW:] if s]
+    if not recent:
+        return None
+    keys = ("corners", "shots", "shotsOnGoal", "possession")
+    profile = {}
+    for k in keys:
+        vals = [s[k] for s in recent if s.get(k) is not None]
+        if vals:
+            profile[k] = sum(vals) / len(vals)
+    return profile or None
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("train")
@@ -86,16 +123,25 @@ def fetch_fixtures(league: int, season: int) -> list:
         return []
 
 
-def main() -> int:
+def build_training_dataset() -> list[dict]:
+    """Descarga fixtures de todas las COMPETITIONS y construye el dataset de
+    entrenamiento point-in-time (features + outcome + competencia de origen).
+    Cada fila incluye "competition" para que retrain() pueda hacer un split
+    80/20 representativo de todos los tipos de partido, no solo cronológico global."""
     if not API_KEY:
         log.error("Falta API_FOOTBALL_KEY en el entorno (.env).")
-        return 1
+        return []
 
-    # 1) Descargar todos los partidos
+    # 1) Descargar todos los partidos (recordando de qué competencia vino cada uno)
     all_fixtures = []
+    fixture_competition: dict[int, str] = {}
     for name, league, season in COMPETITIONS:
         fx = fetch_fixtures(league, season)
         log.info("Descargado: %s %s → %d partidos", name, season, len(fx))
+        for f in fx:
+            fid = f.get("fixture", {}).get("id")
+            if fid is not None:
+                fixture_competition[fid] = name
         all_fixtures.extend(fx)
         time.sleep(0.5)  # respetar límite de la API
 
@@ -109,11 +155,20 @@ def main() -> int:
     finished.sort(key=lambda f: f["fixture"]["date"])
     log.info("Partidos finalizados con resultado: %d", len(finished))
 
-    # 3) Construir dataset point-in-time (incluye rating Elo)
+    # 3) Construir dataset point-in-time (incluye rating Elo y, si existe el caché
+    # de la Fase 4, el perfil móvil de posesión/tiros/córners de cada equipo)
+    stats_cache = _load_stats_cache()
+    if stats_cache:
+        log.info("Caché de estadísticas (Fase 4) encontrado: %d partidos", len(stats_cache))
+    else:
+        log.info("Sin caché de estadísticas (backfill_stats.py no corrido aún) — *_diff quedarán en 0")
+
     history: dict = defaultdict(list)       # teamId -> partidos previos
     h2h_history: dict = defaultdict(list)   # (idA,idB) ordenado -> enfrentamientos previos
     elo: dict = defaultdict(lambda: 1500.0)  # teamId -> rating Elo
-    training = []
+    team_stats_history: dict = defaultdict(list)  # teamId -> sus propias estadísticas por partido
+    training: list[dict] = []
+    stats_used = 0
 
     HOME_ADV = 65      # ventaja de local en el cálculo Elo
     K = 30             # factor K de actualización
@@ -126,6 +181,8 @@ def main() -> int:
         away = f["teams"]["away"]["id"]
         hg = f["goals"]["home"]
         ag = f["goals"]["away"]
+        date = f["fixture"]["date"]
+        fid = f["fixture"]["id"]
 
         home_last = history[home][-10:]
         away_last = history[away][-10:]
@@ -136,6 +193,12 @@ def main() -> int:
         he = elo[home]
         ae = elo[away]
 
+        # Perfil móvil de estadísticas ANTES del partido (point-in-time), si hay caché
+        home_stats_profile = _rolling_team_profile(team_stats_history[home])
+        away_stats_profile = _rolling_team_profile(team_stats_history[away])
+        if home_stats_profile or away_stats_profile:
+            stats_used += 1
+
         # Solo entrenar cuando ambos equipos tienen algo de historial
         if len(home_last) >= 3 and len(away_last) >= 3:
             req = SimpleNamespace(
@@ -144,6 +207,9 @@ def main() -> int:
                 homeLastMatches=home_last,
                 awayLastMatches=away_last,
                 headToHead=h2h,
+                kickoff=date,
+                homeTeamStats=home_stats_profile,
+                awayTeamStats=away_stats_profile,
             )
             feats = build_features(req, he, ae)[0].tolist()
             if hg > ag:
@@ -152,7 +218,11 @@ def main() -> int:
                 outcome = "DRAW"
             else:
                 outcome = "AWAY_WIN"
-            training.append({"features": feats, "outcome": outcome})
+            training.append({
+                "features": feats,
+                "outcome": outcome,
+                "competition": fixture_competition.get(fid, "unknown"),
+            })
 
         # Actualizar Elo según el resultado (con factor por diferencia de goles)
         ea = expected(he + HOME_ADV, ae)
@@ -164,12 +234,19 @@ def main() -> int:
         elo[away] = ae - delta
 
         # Actualizar historial DESPUÉS de usarlo (point-in-time)
-        match_dict = {"homeTeamId": home, "awayTeamId": away, "homeScore": hg, "awayScore": ag}
+        match_dict = {"homeTeamId": home, "awayTeamId": away, "homeScore": hg, "awayScore": ag, "date": date}
         history[home].append(match_dict)
         history[away].append(match_dict)
         h2h_history[key].append(match_dict)
 
-    log.info("Muestras de entrenamiento generadas: %d", len(training))
+        # Registrar las estadísticas propias de ESTE partido (si están en el caché) para
+        # que alimenten el perfil móvil de partidos FUTUROS de cada equipo (point-in-time).
+        cached = stats_cache.get(str(fid))
+        if cached:
+            team_stats_history[home].append(cached.get("home"))
+            team_stats_history[away].append(cached.get("away"))
+
+    log.info("Muestras de entrenamiento generadas: %d (con perfil de estadísticas: %d)", len(training), stats_used)
 
     # Guardar ratings Elo para que el predictor los use (misma carpeta del modelo)
     model_path = os.getenv("MODEL_PATH", "models_saved/xgb_model.joblib")
@@ -189,11 +266,15 @@ def main() -> int:
         dist[t["outcome"]] += 1
     log.info("Distribución: %s", dict(dist))
 
+    return training
+
+
+def main() -> int:
+    training = build_training_dataset()
     if len(training) < 50:
         log.error("Muy pocas muestras (%d). Revisa el acceso a la API.", len(training))
         return 1
 
-    # 4) Enviar al servicio para entrenar
     log.info("Enviando dataset a %s/api/train ...", SERVICE_URL)
     r = httpx.post(f"{SERVICE_URL}/api/train", json=training, timeout=120)
     log.info("Respuesta del servicio: %s %s", r.status_code, r.text)

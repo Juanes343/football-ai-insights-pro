@@ -1,0 +1,50 @@
+[
+  {
+    "timestamp": "2026-07-05T05:34:20.118154",
+    "deployed": false,
+    "reason": "candidato no supera el baseline Elo (log_loss 1.029 vs 1.0087)",
+    "metrics": {
+      "n_train": 4334,
+      "n_test": 1088,
+      "candidate": {
+        "accuracy": 0.5101,
+        "log_loss": 1.029,
+        "brier": 0.6137
+      },
+      "baseline_marginal": {
+        "accuracy": 0.4311,
+        "log_loss": 1.0792,
+        "brier": 0.6534
+      },
+      "baseline_elo": {
+        "accuracy": 0.4972,
+        "log_loss": 1.0087,
+        "brier": 0.6056
+      }
+    }
+  },
+  {
+    "timestamp": "2026-07-05T17:28:09.214746",
+    "deployed": true,
+    "reason": "ok",
+    "metrics": {
+      "n_train": 4001,
+      "n_test": 1004,
+      "candidate": {
+        "accuracy": 0.506,
+        "log_loss": 1.0242,
+        "brier": 0.6094
+      },
+      "baseline_marginal": {
+        "accuracy": 0.4233,
+        "log_loss": 1.0825,
+        "brier": 0.6558
+      },
+      "baseline_elo": {
+        "accuracy": 0.498,
+        "log_loss": 1.007,
+        "brier": 0.6043
+      }
+    }
+  }
+]

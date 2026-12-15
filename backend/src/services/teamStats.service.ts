@@ -12,14 +12,17 @@ export interface TeamProfile {
   red: number;           // rojas por partido
   shots: number;         // remates totales por partido
   shotsOnGoal: number;   // remates al arco por partido
+  possession: number;    // posesión de balón (%) promedio
   goalsFor: number;
   goalsAgainst: number;
 }
 
 const TTL = 24 * 3600; // 24 h
 
+// Estos defaults deben coincidir con DEFAULT_TEAM_STATS en ai-service/app/models/predictor.py
+// (mismos valores para que entrenamiento y predicción sean consistentes ante datos faltantes).
 const DEFAULT_PROFILE = (teamId: number): TeamProfile => ({
-  teamId, sampleSize: 0, corners: 5, fouls: 12, yellow: 2, red: 0.1, shots: 12, shotsOnGoal: 4, goalsFor: 1.2, goalsAgainst: 1.2,
+  teamId, sampleSize: 0, corners: 5, fouls: 12, yellow: 2, red: 0.1, shots: 12, shotsOnGoal: 4, possession: 50, goalsFor: 1.2, goalsAgainst: 1.2,
 });
 
 function num(v: unknown): number {
@@ -38,12 +41,19 @@ class TeamStatsService {
     if (cached) return cached;
 
     try {
-      const fixtures = (await apiFootballService.getTeamLastMatches(teamId, 6)) as any[];
+      // Se piden los últimos 15 (misma consulta y misma caché que usa ai.service para la forma)
+      // y se toman los 6 más recientes: evita una llamada extra por equipo.
+      const last15 = (await apiFootballService.getTeamLastMatches(teamId, 15)) as any[];
+      const fixtures = Array.isArray(last15)
+        ? [...last15]
+            .sort((a, b) => new Date(b.fixture?.date ?? 0).getTime() - new Date(a.fixture?.date ?? 0).getTime())
+            .slice(0, 6)
+        : [];
       if (!Array.isArray(fixtures) || fixtures.length === 0) {
         return DEFAULT_PROFILE(teamId);
       }
 
-      const acc = { corners: 0, fouls: 0, yellow: 0, red: 0, shots: 0, shotsOnGoal: 0, gf: 0, ga: 0 };
+      const acc = { corners: 0, fouls: 0, yellow: 0, red: 0, shots: 0, shotsOnGoal: 0, possession: 0, gf: 0, ga: 0 };
       let n = 0;
 
       for (const f of fixtures) {
@@ -66,6 +76,7 @@ class TeamStatsService {
         acc.red += get('Red Cards');
         acc.shots += get('Total Shots');
         acc.shotsOnGoal += get('Shots on Goal');
+        acc.possession += get('Ball Possession');
         n++;
       }
 
@@ -80,6 +91,7 @@ class TeamStatsService {
         red: acc.red / n,
         shots: acc.shots / n,
         shotsOnGoal: acc.shotsOnGoal / n,
+        possession: acc.possession / n,
         goalsFor: acc.gf / n,
         goalsAgainst: acc.ga / n,
       };
