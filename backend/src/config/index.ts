@@ -67,7 +67,7 @@ export const config = {
   },
   cache: {
     ttl: {
-      liveMatches: 30,       // 30 seconds
+      liveMatches: 60,       // 60 seconds (antes 30s: cada consulta en vivo gasta 1 llamada del API)
       fixtures: 300,         // 5 minutes
       standings: 900,        // 15 minutes
       teamStats: 1800,       // 30 minutes
@@ -75,4 +75,26 @@ export const config = {
       leagues: 86400,        // 24 hours
     },
   },
+  // Control del consumo de API-Football (plan Pro: 7.500 llamadas/día).
+  apiQuota: {
+    // Si quedan menos llamadas que esta reserva, se pausan los procesos no esenciales
+    // (generación automática de predicciones) para no quedarse sin cuota.
+    reserve: parseInt(process.env.API_QUOTA_RESERVE || '1000'),
+  },
+  // Ligas (externalId de API-Football) para las que se generan predicciones automáticas.
+  // Las demás ligas siguen visibles y se predicen solo si un usuario abre el partido.
+  // Se puede sobrescribir con PREDICTION_LEAGUES="39,140,..." sin tocar código.
+  predictionLeagues: (process.env.PREDICTION_LEAGUES ||
+    [
+      1, 2, 3, 848, 5, 4, 9, 15,          // Mundial, Champions, Europa, Conference, Nations, Euro, Copa América, Mundial de Clubes
+      39, 140, 135, 78, 61, 94, 88,       // Inglaterra, España, Italia, Alemania, Francia, Portugal, Países Bajos
+      239, 128, 71, 262, 253,             // Colombia, Argentina, Brasil, México, MLS
+      13, 11, 34,                         // Libertadores, Sudamericana, Eliminatorias Conmebol
+    ].join(','))
+    .split(',')
+    .map((s) => parseInt(s.trim()))
+    .filter((n) => !isNaN(n)),
+  // Mínimo de partidos con predicción en las próximas 24h. Si las ligas destacadas no
+  // alcanzan (ej. parones), se completa con otras ligas hasta este número.
+  minDailyPredictions: parseInt(process.env.MIN_DAILY_PREDICTIONS || '15'),
 };

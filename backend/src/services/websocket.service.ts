@@ -87,6 +87,11 @@ export function emitStandingsUpdate(leagueId: number, data: unknown) {
   io?.to(`league:${leagueId}`).emit('standings:update', data);
 }
 
+/** Cantidad de clientes WebSocket conectados (la app web; la app móvil usa HTTP). */
+export function connectedClients(): number {
+  return io?.engine?.clientsCount ?? 0;
+}
+
 export function getIO(): SocketIOServer {
   return io;
 }

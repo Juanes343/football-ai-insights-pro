@@ -1,18 +1,24 @@
 import { matchesService } from './matches.service';
 import { predictionsService } from './predictions.service';
 import { aiService } from './ai.service';
-import { emitMatchUpdate, emitGoal, emitMatchStatus, emitStandingsUpdate } from './websocket.service';
+import { emitMatchUpdate, emitGoal, emitMatchStatus, emitStandingsUpdate, connectedClients } from './websocket.service';
+import { apiFootballService } from './apiFootball.service';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
+import { config } from '../config';
 import { MatchStatus } from '@prisma/client';
 
 // Interval references for cleanup
 const intervals: ReturnType<typeof setInterval>[] = [];
 
+const isoDate = (d: Date) => d.toISOString().split('T')[0];
+
 export function startSchedulers() {
-  // ── Live match updates every 30s ──────────────────────────
+  // ── Live match updates every 60s, solo si hay alguien conectado por WebSocket ──
+  // (antes: cada 30s las 24h ≈ 2.880 llamadas/día aunque nadie estuviera mirando)
   intervals.push(
     setInterval(async () => {
+      if (connectedClients() === 0) return;
       try {
         const liveMatches = await matchesService.getLiveMatches();
         for (const match of liveMatches as any[]) {
@@ -21,16 +27,25 @@ export function startSchedulers() {
       } catch (err) {
         logger.error('Live match scheduler error:', err);
       }
-    }, 30_000)
+    }, 60_000)
   );
 
-  // ── Sync today's fixtures every 5 min ────────────────────
+  // ── Sync today's fixtures every 5 min (y los de mañana cada 30 min) ──
+  // Mañana (UTC) se sincroniza para poder predecir con anticipación los partidos de la
+  // noche en América, que en UTC ya caen al día siguiente.
+  let syncTick = 0;
   intervals.push(
     setInterval(async () => {
       try {
-        const today = new Date().toISOString().split('T')[0];
-        const fixtures = await matchesService.getMatchesByDate(today);
+        const now = new Date();
+        const fixtures = await matchesService.getMatchesByDate(isoDate(now));
         await upsertMatchesFromAPI(fixtures as any[]);
+
+        if (syncTick++ % 6 === 0) {
+          const tomorrow = new Date(now.getTime() + 24 * 3_600_000);
+          const next = await matchesService.getMatchesByDate(isoDate(tomorrow));
+          await upsertMatchesFromAPI(next as any[]);
+        }
       } catch (err) {
         logger.error('Fixture sync scheduler error:', err);
       }
@@ -38,20 +53,46 @@ export function startSchedulers() {
   );
 
   // ── Generate predictions for upcoming matches every hour ──
+  // Solo ligas destacadas (config.predictionLeagues), solo partidos que aún no tienen
+  // predicción, y se pausa si la cuota diaria del API está por debajo de la reserva.
   intervals.push(
     setInterval(async () => {
+      if (apiFootballService.isQuotaLow()) {
+        logger.warn('Prediction scheduler en pausa: cuota de API-Football baja', apiFootballService.getQuota());
+        return;
+      }
       try {
-        const upcoming = await prisma.match.findMany({
-          where: {
-            status: { in: [MatchStatus.SCHEDULED] },
-            kickoff: { gte: new Date(), lte: new Date(Date.now() + 24 * 60 * 60 * 1000) },
-          },
+        const window = {
+          status: { in: [MatchStatus.SCHEDULED] },
+          kickoff: { gte: new Date(), lte: new Date(Date.now() + 24 * 60 * 60 * 1000) },
+        };
+        const featured = await prisma.match.findMany({
+          where: { ...window, league: { externalId: { in: config.predictionLeagues } }, predictions: { none: {} } },
+          orderBy: { kickoff: 'asc' },
           take: 20,
         });
+
+        // Días sin ligas destacadas: completar con otras ligas hasta un mínimo diario
+        // (config.minDailyPredictions) para que el Panel no quede vacío, con gasto acotado.
+        const alreadyPredicted = await prisma.match.count({ where: { ...window, predictions: { some: {} } } });
+        const missing = Math.max(0, config.minDailyPredictions - alreadyPredicted - featured.length);
+        const others = missing > 0
+          ? await prisma.match.findMany({
+              where: { ...window, league: { externalId: { notIn: config.predictionLeagues } }, predictions: { none: {} } },
+              orderBy: { kickoff: 'asc' },
+              take: missing,
+            })
+          : [];
+        const upcoming = [...featured, ...others];
+        let done = 0;
         for (const match of upcoming) {
+          if (apiFootballService.isQuotaLow()) break;
           await predictionsService.getPredictionForMatch(match.externalId);
+          done++;
         }
-        logger.debug(`Generated predictions for ${upcoming.length} upcoming matches`);
+        logger.info(`Predicciones automáticas: ${done}/${upcoming.length} (destacadas ${featured.length}, otras ${others.length})`, {
+          quotaRemaining: apiFootballService.getQuota().remaining,
+        });
       } catch (err) {
         logger.error('Prediction scheduler error:', err);
       }

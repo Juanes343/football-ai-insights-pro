@@ -9,6 +9,7 @@ import { logger } from './utils/logger';
 import { errorHandler } from './middleware/errorHandler';
 import { apiLimiter } from './middleware/rateLimit';
 import { configurePassport } from './config/passport';
+import { apiFootballService } from './services/apiFootball.service';
 
 // Routes
 import authRoutes from './routes/auth.routes';
@@ -90,6 +91,7 @@ export function createApp(): Application {
       app: config.app.name,
       version: '1.0.0',
       timestamp: new Date().toISOString(),
+      apiFootballQuota: apiFootballService.getQuota(),
     });
   });
 

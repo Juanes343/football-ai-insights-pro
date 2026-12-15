@@ -25,12 +25,52 @@ class APIFootballService {
     );
   }
 
+  // Cuota diaria según los headers que devuelve API-Football en cada respuesta.
+  private quota: { remaining: number | null; limit: number | null; updatedAt: string | null } = {
+    remaining: null, limit: null, updatedAt: null,
+  };
+  private lowQuotaWarned = false;
+
+  getQuota() {
+    return { ...this.quota, reserve: config.apiQuota.reserve, low: this.isQuotaLow() };
+  }
+
+  /** true si quedan menos llamadas que la reserva configurada (API_QUOTA_RESERVE). */
+  isQuotaLow(): boolean {
+    return this.quota.remaining != null && this.quota.remaining < config.apiQuota.reserve;
+  }
+
+  private trackQuota(headers: Record<string, any>) {
+    const remaining = parseInt(headers['x-ratelimit-requests-remaining']);
+    const limit = parseInt(headers['x-ratelimit-requests-limit']);
+    if (isNaN(remaining)) return;
+    this.quota = { remaining, limit: isNaN(limit) ? this.quota.limit : limit, updatedAt: new Date().toISOString() };
+
+    if (this.isQuotaLow() && !this.lowQuotaWarned) {
+      logger.warn(`⚠️  API-Football: quedan ${remaining} llamadas hoy (reserva ${config.apiQuota.reserve}). Se pausan las predicciones automáticas.`);
+      this.lowQuotaWarned = true;
+    } else if (!this.isQuotaLow()) {
+      this.lowQuotaWarned = false; // la cuota se reinició (nuevo día)
+    }
+  }
+
   private async get<T>(endpoint: string, params: Record<string, unknown> = {}, ttl?: number): Promise<T> {
     const cacheKey = `api-football:${endpoint}:${JSON.stringify(params)}`;
     const cached = await cacheService.get<T>(cacheKey);
     if (cached) return cached;
 
-    const { data } = await this.client.get(endpoint, { params });
+    const { data, headers } = await this.client.get(endpoint, { params });
+    this.trackQuota(headers as Record<string, any>);
+
+    // API-Football responde 200 aunque falle (cuenta suspendida, cuota agotada, parámetro inválido):
+    // el detalle viene en "errors". No cachear ese resultado vacío y avisar en el log.
+    const errors = data?.errors;
+    const hasErrors = Array.isArray(errors) ? errors.length > 0 : errors && Object.keys(errors).length > 0;
+    if (hasErrors) {
+      logger.error(`API-Football ${endpoint} respondió con error:`, errors);
+      throw new Error(`API-Football error: ${JSON.stringify(errors)}`);
+    }
+
     const result = data.response as T;
 
     if (ttl) await cacheService.set(cacheKey, result, ttl);
