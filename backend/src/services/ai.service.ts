@@ -29,15 +29,34 @@ interface PredictionResponse {
   featureImportance: Record<string, number>;
   modelVersion: string;
   modelWeight: number;
+  /** true si el AI Service no respondió y estos números son el respaldo fijo (no un modelo real). */
+  isFallback?: boolean;
 }
+
+export const FALLBACK_MODEL_VERSION = 'fallback-1.0.0';
 
 class AIService {
   private client = axios.create({
     // El AI Service expone sus rutas bajo el prefijo /api (ej: /api/predict).
     baseURL: `${config.aiService.url}/api`,
     headers: { Authorization: `Bearer ${config.aiService.token}` },
-    timeout: 30000,
+    // Holgado: en Render (plan gratis) el servicio puede estar "despertando" (arranque en frío).
+    timeout: 60000,
   });
+
+  /**
+   * Despierta / mantiene despierto el AI Service (GET /health, sin costo de API-Football).
+   * Se llama al arrancar el backend y periódicamente desde el scheduler.
+   */
+  async ping(): Promise<boolean> {
+    try {
+      await axios.get(`${config.aiService.url}/health`, { timeout: 90000 });
+      return true;
+    } catch (err: any) {
+      logger.warn(`AI service ping failed: ${err?.message ?? err}`);
+      return false;
+    }
+  }
 
   async getPrediction(request: PredictionRequest): Promise<PredictionResponse> {
     try {
@@ -120,8 +139,9 @@ class AIService {
       confidence: 0.45,
       analysisText: 'Prediction based on statistical model (AI service unavailable).',
       featureImportance: {},
-      modelVersion: 'fallback-1.0.0',
+      modelVersion: FALLBACK_MODEL_VERSION,
       modelWeight: 0,
+      isFallback: true,
     };
   }
 

@@ -14,6 +14,12 @@ const intervals: ReturnType<typeof setInterval>[] = [];
 const isoDate = (d: Date) => d.toISOString().split('T')[0];
 
 export function startSchedulers() {
+  // ── Mantener despierto el AI Service (Render plan gratis lo duerme a los 15 min) ──
+  // Solo GET /health: no gasta cuota de API-Football. Sin esto, la primera predicción tras
+  // un rato sin uso cae en timeout y se guardaba el respaldo fijo en vez del modelo.
+  aiService.ping();
+  intervals.push(setInterval(() => { aiService.ping(); }, 10 * 60_000));
+
   // ── Live match updates every 60s, solo si hay alguien conectado por WebSocket ──
   // (antes: cada 30s las 24h ≈ 2.880 llamadas/día aunque nadie estuviera mirando)
   intervals.push(

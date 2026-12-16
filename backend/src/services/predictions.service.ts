@@ -1,5 +1,5 @@
 import { prisma } from '../db/prisma';
-import { aiService } from './ai.service';
+import { aiService, FALLBACK_MODEL_VERSION } from './ai.service';
 import { matchesService } from './matches.service';
 import { apiFootballService } from './apiFootball.service';
 import { teamStatsService } from './teamStats.service';
@@ -18,6 +18,7 @@ type Probs3 = { home: number; draw: number; away: number };
  */
 function legacySecondOpinion(so: any): any {
   if (!so) return null;
+  if ('model' in so && !so.model) return null; // v4 sin nuestro modelo (AI Service caído)
   if (!so.model) return so; // predicción antigua: ya está en formato plano
   const m = so.model;
   return {
@@ -87,8 +88,15 @@ class PredictionsService {
         where: { matchId: match.id },
         orderBy: { createdAt: 'desc' },
       });
-      if (existing) {
-        await cacheService.set(cacheKey, existing, 3600);
+      // Una predicción hecha sin nuestro modelo (AI Service caído/dormido) se rehace cuando
+      // ya pasó un rato (máx. 1 reintento/hora: cada intento gasta llamadas de API-Football)
+      // y el partido no ha empezado, para que entre el modelo real.
+      const retryFallback =
+        existing?.modelVersion === FALLBACK_MODEL_VERSION &&
+        Date.now() - new Date(existing.updatedAt).getTime() > 60 * 60_000 &&
+        new Date(match.kickoff).getTime() > Date.now();
+      if (existing && !retryFallback) {
+        await cacheService.set(cacheKey, existing, existing.modelVersion === FALLBACK_MODEL_VERSION ? 900 : 3600);
         return existing;
       }
     }
@@ -121,14 +129,22 @@ class PredictionsService {
 
     // Ensamblaje ponderado entre las fuentes disponibles para este partido (nuestro modelo
     // siempre está disponible; API-Football y el mercado de cuotas solo si trajeron datos válidos).
-    const sources: { name: string; w: number; p: Probs3 }[] = [
-      { name: 'model', w: config.ensemble.weightModel, p: { home: our.homeWinProb, draw: our.drawProb, away: our.awayWinProb } },
-    ];
+    // Si el AI Service no respondió, sus números son un respaldo fijo (38/33/28): NO entran
+    // al ensamblaje, salvo que no haya ninguna otra fuente.
+    const modelOk = !our.isFallback;
+    if (!modelOk) logger.warn(`Prediction ${fixtureId}: AI service unavailable, model excluded from ensemble`);
+    const sources: { name: string; w: number; p: Probs3 }[] = [];
+    if (modelOk) {
+      sources.push({ name: 'model', w: config.ensemble.weightModel, p: { home: our.homeWinProb, draw: our.drawProb, away: our.awayWinProb } });
+    }
     if (api.valid) {
       sources.push({ name: 'api', w: config.ensemble.weightApi, p: { home: api.homeWinProb, draw: api.drawProb, away: api.awayWinProb } });
     }
     if (market) {
       sources.push({ name: 'market', w: config.ensemble.weightMarket, p: market });
+    }
+    if (sources.length === 0) {
+      sources.push({ name: 'model', w: 1, p: { home: our.homeWinProb, draw: our.drawProb, away: our.awayWinProb } });
     }
     const blended = this.weightedAverageProbs(sources);
 
@@ -136,11 +152,11 @@ class PredictionsService {
     const injuryAdj = this.computeInjuryAdjustment(homeInjuries, awayInjuries);
     const primaryProbs = this.applyInjuryAdjustment(blended, injuryAdj);
 
-    const provider = sources.length > 1 ? 'ensemble' : 'model';
-    const advice = api.valid ? api.advice : (our.analysisText ?? null);
+    const provider = sources.length > 1 ? 'ensemble' : sources[0].name === 'api' ? 'api' : 'model';
+    const advice = api.valid ? api.advice : modelOk ? (our.analysisText ?? null) : null;
     const comparison = api.valid ? api.comparison : null;
     const secondOpinion = {
-      model: {
+      model: !modelOk ? null : {
         homeWinProb: our.homeWinProb, drawProb: our.drawProb, awayWinProb: our.awayWinProb,
         confidence: our.confidence, predictedOutcome: ourOutcome, modelWeight: our.modelWeight,
         mostLikelyScore: our.mostLikelyScore, featureImportance: our.featureImportance,
@@ -168,11 +184,12 @@ class PredictionsService {
       homeWinProb: primaryProbs.home,
       drawProb: primaryProbs.draw,
       awayWinProb: primaryProbs.away,
-      bttsProb: our.bttsProb,
-      over25Prob: our.over25Prob,
-      under25Prob: our.under25Prob,
-      predictedHomeGoals: our.predictedHomeGoals,
-      predictedAwayGoals: our.predictedAwayGoals,
+      // Sin modelo real no hay goles esperados/BTTS/over: mejor vacío que inventado.
+      bttsProb: modelOk ? our.bttsProb : null,
+      over25Prob: modelOk ? our.over25Prob : null,
+      under25Prob: modelOk ? our.under25Prob : null,
+      predictedHomeGoals: modelOk ? our.predictedHomeGoals : null,
+      predictedAwayGoals: modelOk ? our.predictedAwayGoals : null,
       predictedOutcome,
       confidence,
       analysisText: advice,
@@ -187,7 +204,7 @@ class PredictionsService {
       update: data,
     });
 
-    await cacheService.set(cacheKey, prediction, 3600);
+    await cacheService.set(cacheKey, prediction, modelOk ? 3600 : 900);
     return prediction;
   }
 
@@ -250,9 +267,35 @@ class PredictionsService {
     const y = new Date();
     y.setDate(y.getDate() - 1);
     const date = y.toISOString().slice(0, 10);
-    const yest = await this.evaluateDate(date);
+    const [yest, last30Days] = await Promise.all([this.evaluateDate(date), this.getRecentAccuracy(30)]);
     return {
       yesterday: { date, correct: yest.correct, total: yest.total, accuracy: yest.accuracy },
+      last30Days,
+    };
+  }
+
+  /**
+   * Aciertos 1X2 de los partidos jugados en los últimos `days` días (solo predicciones ya
+   * evaluadas, la más reciente por partido). Incluye el subconjunto de confianza alta.
+   */
+  async getRecentAccuracy(days: number) {
+    const HIGH_CONFIDENCE = 0.5;
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    const preds = await prisma.prediction.findMany({
+      where: { wasCorrect: { not: null }, match: { kickoff: { gte: since, lte: new Date() } } },
+      select: { matchId: true, wasCorrect: true, confidence: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const seen = new Set<string>();
+    const rows = preds.filter((p) => !seen.has(p.matchId) && seen.add(p.matchId));
+    const summarize = (list: typeof rows) => {
+      const correct = list.filter((p) => p.wasCorrect).length;
+      return { correct, total: list.length, accuracy: list.length > 0 ? correct / list.length : 0 };
+    };
+    return {
+      days,
+      ...summarize(rows),
+      highConfidence: { minConfidence: HIGH_CONFIDENCE, ...summarize(rows.filter((p) => p.confidence >= HIGH_CONFIDENCE)) },
     };
   }
 
