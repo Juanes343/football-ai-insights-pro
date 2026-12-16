@@ -4,6 +4,7 @@ import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
 import { apiFootballService } from './apiFootball.service';
 import { teamStatsService } from './teamStats.service';
+import { predictLocal } from './localPredictor';
 
 interface PredictionRequest {
   matchId: number;
@@ -49,6 +50,7 @@ class AIService {
    * Se llama al arrancar el backend y periódicamente desde el scheduler.
    */
   async ping(): Promise<boolean> {
+    if (config.aiService.mode === 'local') return true; // no hay servicio que mantener despierto
     try {
       await axios.get(`${config.aiService.url}/health`, { timeout: 90000 });
       return true;
@@ -62,12 +64,15 @@ class AIService {
     try {
       // Enriquecer la petición con la forma reciente de cada equipo, el head-to-head,
       // y el perfil estadístico (córners/tiros/posesión) que ya calcula teamStatsService.
+      // En modo 'local' (Poisson + Elo) solo se usan los últimos partidos: H2H y perfiles
+      // (córners/tiros/posesión) solo los necesita el XGBoost remoto, así se ahorran llamadas.
+      const remote = config.aiService.mode === 'remote';
       const [homeLast, awayLast, h2h, homeStats, awayStats] = await Promise.all([
         apiFootballService.getTeamLastMatches(request.homeTeamId, 15).catch(() => []),
         apiFootballService.getTeamLastMatches(request.awayTeamId, 15).catch(() => []),
-        apiFootballService.getHeadToHead(request.homeTeamId, request.awayTeamId).catch(() => []),
-        teamStatsService.getTeamProfile(request.homeTeamId).catch(() => null),
-        teamStatsService.getTeamProfile(request.awayTeamId).catch(() => null),
+        remote ? apiFootballService.getHeadToHead(request.homeTeamId, request.awayTeamId).catch(() => []) : [],
+        remote ? teamStatsService.getTeamProfile(request.homeTeamId).catch(() => null) : null,
+        remote ? teamStatsService.getTeamProfile(request.awayTeamId).catch(() => null) : null,
       ]);
 
       const simplify = (arr: any[]) =>
@@ -93,6 +98,9 @@ class AIService {
         awayTeamStats: awayStats,
       };
 
+      if (config.aiService.mode === 'local') {
+        return this.mapAIResponse(predictLocal(payload));
+      }
       const { data } = await this.client.post('/predict', payload);
       return this.mapAIResponse(data);
     } catch (err) {

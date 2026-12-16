@@ -14,7 +14,7 @@ const intervals: ReturnType<typeof setInterval>[] = [];
 const isoDate = (d: Date) => d.toISOString().split('T')[0];
 
 export function startSchedulers() {
-  // ── Mantener despierto el AI Service (Render plan gratis lo duerme a los 15 min) ──
+  // ── Mantener despierto el AI Service (solo en AI_SERVICE_MODE=remote; en 'local' no hace nada) ──
   // Solo GET /health: no gasta cuota de API-Football. Sin esto, la primera predicción tras
   // un rato sin uso cae en timeout y se guardaba el respaldo fijo en vez del modelo.
   aiService.ping();

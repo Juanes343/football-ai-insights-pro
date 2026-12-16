@@ -64,6 +64,9 @@ export const config = {
   aiService: {
     url: process.env.AI_SERVICE_URL || 'http://localhost:8000',
     token: process.env.AI_SERVICE_TOKEN || 'internal_token',
+    // 'local' (por defecto): Poisson + Elo calculado dentro del backend, sin llamar al AI Service.
+    // 'remote': usa el AI Service en Python (necesario solo si se activa XGBoost con MODEL_BLEND_WEIGHT > 0).
+    mode: (process.env.AI_SERVICE_MODE === 'remote' ? 'remote' : 'local') as 'local' | 'remote',
   },
   cache: {
     ttl: {
