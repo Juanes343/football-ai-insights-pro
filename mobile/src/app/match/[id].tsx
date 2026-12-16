@@ -1,4 +1,6 @@
-import { ScrollView, View, Text, StyleSheet } from 'react-native';
+import { useEffect } from 'react';
+import { ScrollView, View, Text, StyleSheet, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import { format } from 'date-fns';
@@ -10,6 +12,10 @@ import { PaywallCard } from '@/components/Paywall';
 import { NeuralBg } from '@/components/NeuralBg';
 import { ConfidenceRing, ProbBars1X2, TrendChart } from '@/components/Charts';
 import { Card, Loading, Empty, Muted } from '@/components/ui';
+import { SharePrediction } from '@/components/SharePrediction';
+import { trackPredictionView } from '@/lib/review';
+import { useFavorites } from '@/hooks/useFavorites';
+import type { Team as TeamT } from '@/types';
 import { theme, statusLabel, outcomeLabel } from '@/lib/theme';
 
 export default function MatchDetail() {
@@ -17,6 +23,13 @@ export default function MatchDetail() {
   const externalId = parseInt(id ?? '0', 10);
   const match = useMatch(externalId);
   const prediction = useMatchPrediction(externalId);
+  const fav = useFavorites();
+
+  // Cuenta pronósticos vistos para pedir la reseña de la tienda en un buen momento.
+  const predictionId = prediction.data?.id;
+  useEffect(() => {
+    if (predictionId) trackPredictionView();
+  }, [predictionId]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -34,7 +47,7 @@ export default function MatchDetail() {
               {statusLabel(match.data.status)}
             </Text>
             <View style={styles.scoreRow}>
-              <Team name={match.data.homeTeam.name} logo={match.data.homeTeam.logo} />
+              <Team team={match.data.homeTeam} fav={fav} />
               <View style={styles.scoreMid}>
                 <Text style={styles.score}>
                   {match.data.homeScore ?? '–'} : {match.data.awayScore ?? '–'}
@@ -45,7 +58,7 @@ export default function MatchDetail() {
                   </Muted>
                 ) : null}
               </View>
-              <Team name={match.data.awayTeam.name} logo={match.data.awayTeam.logo} />
+              <Team team={match.data.awayTeam} fav={fav} />
             </View>
             <Muted style={{ textAlign: 'center', marginTop: 8, fontSize: 11 }}>{match.data.league?.name}</Muted>
           </Card>
@@ -75,6 +88,9 @@ export default function MatchDetail() {
                 predicted={prediction.data.predictedOutcome}
               />
             </Card>
+
+            {/* Compartir el pronóstico como imagen (WhatsApp / Instagram) */}
+            {match.data ? <SharePrediction match={match.data} prediction={prediction.data} /> : null}
 
             {/* Tendencia de gol (mini-gráfico) */}
             {(() => {
@@ -144,17 +160,33 @@ export default function MatchDetail() {
   );
 }
 
-function Team({ name, logo }: { name: string; logo: string | null }) {
+function Team({ team, fav }: { team: TeamT; fav: ReturnType<typeof useFavorites> }) {
+  const on = fav.isFavoriteTeam(team.externalId);
   return (
     <View style={styles.team}>
-      {logo ? <Image source={logo} style={styles.logo} /> : null}
-      <Text style={styles.teamName} numberOfLines={2}>{name}</Text>
+      {team.logo ? <Image source={team.logo} style={styles.logo} /> : null}
+      <Text style={styles.teamName} numberOfLines={2}>{team.name}</Text>
+      {fav.enabled ? (
+        <Pressable
+          onPress={() => fav.toggleTeam(team)}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={on ? `Quitar ${team.name} de favoritos` : `Marcar ${team.name} como favorito`}
+          style={({ pressed }) => [styles.favBtn, on && styles.favBtnOn, pressed && { opacity: 0.7 }]}
+        >
+          <Ionicons name={on ? 'star' : 'star-outline'} size={13} color={on ? theme.colors.gold : theme.colors.muted} />
+          <Text style={[styles.favText, on && { color: theme.colors.gold }]}>{on ? 'Favorito' : 'Seguir'}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
+  favBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  favBtnOn: { borderColor: theme.colors.gold },
+  favText: { color: theme.colors.muted, fontSize: 11, fontWeight: '700' },
   confRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   confTitle: { color: theme.colors.text, fontSize: 16, fontWeight: '900', letterSpacing: 0.5 },
   predChip: { alignSelf: 'flex-start', marginTop: 4, backgroundColor: theme.colors.primaryDim, borderColor: theme.colors.primary, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },

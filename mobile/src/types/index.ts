@@ -99,6 +99,8 @@ export interface Prediction {
   confidence: number;
   expectedHomeGoals: number | null;
   expectedAwayGoals: number | null;
+  /** Marcador más probable (modelo v4); null en predicciones antiguas. */
+  mostLikelyScore?: string | null;
   btts: number | null;
   over25: number | null;
   modelVersion: string | null;

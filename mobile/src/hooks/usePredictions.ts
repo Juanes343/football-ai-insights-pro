@@ -76,3 +76,36 @@ export function useWorldCup() {
     staleTime: 10 * 60_000,
   });
 }
+
+interface AccuracyBlock { correct: number; total: number; accuracy: number }
+export interface AccuracySummary {
+  yesterday: AccuracyBlock & { date: string };
+  // Ausente si el backend aún no está actualizado.
+  last30Days?: AccuracyBlock & { days: number; highConfidence: AccuracyBlock & { minConfidence: number } };
+}
+
+export function useAccuracy() {
+  return useQuery<AccuracySummary>({
+    queryKey: ['accuracy'],
+    queryFn: async () => {
+      const { data } = await api.get<ApiResponse<AccuracySummary>>('/predictions/accuracy');
+      return data.data;
+    },
+    staleTime: 60 * 60_000,
+  });
+}
+
+// Solo publicamos el % de aciertos si es bueno Y tiene muestra suficiente
+// (con 3 partidos un "100%" sería engañoso).
+export const ACCURACY_MIN_RATE = 0.58;
+export const ACCURACY_MIN_SAMPLE = 30;
+
+/** Devuelve qué cifra mostrar (general o de confianza alta), o null para ocultar la tarjeta. */
+export function pickAccuracyToShow(s?: AccuracySummary) {
+  const l = s?.last30Days;
+  if (!l) return null;
+  const ok = (b: AccuracyBlock) => b.total >= ACCURACY_MIN_SAMPLE && b.accuracy >= ACCURACY_MIN_RATE;
+  if (ok(l)) return { ...l, scope: 'all' as const, days: l.days };
+  if (l.highConfidence && ok(l.highConfidence)) return { ...l.highConfidence, scope: 'high' as const, days: l.days };
+  return null;
+}

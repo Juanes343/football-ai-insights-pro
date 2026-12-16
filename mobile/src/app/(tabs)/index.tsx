@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { format, subDays } from 'date-fns';
 import { useLiveMatches } from '@/hooks/useMatches';
-import { useTopPredictions, useResults, type ResultItem } from '@/hooks/usePredictions';
+import { useTopPredictions, useResults, useAccuracy, pickAccuracyToShow, type ResultItem } from '@/hooks/usePredictions';
 import { MatchCard } from '@/components/MatchCard';
 import { PredictionCard } from '@/components/PredictionCard';
 import { NeuralBg } from '@/components/NeuralBg';
@@ -18,12 +18,15 @@ export default function Panel() {
   const top = useTopPredictions();
   const yesterday = format(subDays(new Date(), 1), 'yyyy-MM-dd');
   const results = useResults(yesterday);
+  const accuracy = useAccuracy();
+  const acc30 = pickAccuracyToShow(accuracy.data);
 
   const refreshing = live.isRefetching || top.isRefetching || results.isRefetching;
   const onRefresh = () => {
     live.refetch();
     top.refetch();
     results.refetch();
+    accuracy.refetch();
   };
 
   const acc = results.data;
@@ -48,6 +51,24 @@ export default function Panel() {
         />
         <Stat icon="sparkles" label="Pronósticos" value={top.data?.length ?? '—'} color={theme.colors.primary} />
       </View>
+
+      {/* % de aciertos de 30 días: solo visible si supera el umbral con muestra suficiente */}
+      {acc30 ? (
+        <Card accent="gold">
+          <View style={styles.accRow}>
+            <IconBadge name="checkmark-done" color={theme.colors.gold} size={18} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.accTitle}>
+                Acertamos el <Text style={{ color: theme.colors.gold }}>{Math.round(acc30.accuracy * 100)}%</Text>
+              </Text>
+              <Muted style={{ fontSize: 11 }}>
+                {acc30.scope === 'high' ? 'de los pronósticos de confianza alta' : 'de los pronósticos (ganador o empate)'} en los
+                últimos {acc30.days} días · {acc30.correct} de {acc30.total}
+              </Muted>
+            </View>
+          </View>
+        </Card>
+      ) : null}
 
       {/* IA Confidence (widget premium) */}
       {top.data && top.data[0] ? (
@@ -155,6 +176,8 @@ function ResultRow({ r }: { r: ResultItem }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
   confRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  accRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  accTitle: { color: theme.colors.text, fontSize: 17, fontWeight: '900' },
   confTitle: { color: theme.colors.text, fontSize: 16, fontWeight: '900', letterSpacing: 0.5 },
   divider: { height: 1, backgroundColor: theme.colors.border, marginVertical: 14 },
   stats: { flexDirection: 'row', gap: 10 },

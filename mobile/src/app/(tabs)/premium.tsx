@@ -9,6 +9,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAuthStore } from '@/store/auth';
 import { initPurchases, getPackages, purchase, restore, purchasesAvailable, type RCPackage } from '@/lib/purchases';
 import { theme } from '@/lib/theme';
+import { openSupportWhatsApp, SUPPORT_LABEL } from '@/lib/support';
 
 const BENEFITS = [
   { t: 'Análisis avanzado con IA', d: 'En ligas destacadas y el Mundial 2026.' },
@@ -23,7 +24,6 @@ const PLANS = [
   { id: 'monthly', name: 'Mensual', price: '$50.000', period: '/mes', best: true },
 ];
 
-const WHATSAPP = '573000000000'; // TODO: reemplazar por el número real de soporte
 
 export default function Premium() {
   const { user } = useAuth();
@@ -130,11 +130,18 @@ export default function Premium() {
                   <Text style={styles.planName}>{p.title} <MaterialCommunityIcons name="crown" size={14} color={theme.colors.gold} /></Text>
                   <Text style={styles.planPrice}>{p.priceString}</Text>
                   <Text style={styles.planPeriod}>{p.period}</Text>
+                  {p.trial ? <Text style={styles.trialTag}>🎁 {p.trial}</Text> : null}
                   <Pressable disabled={busy} onPress={() => onBuy(p)} style={({ pressed }) => [pressed && { opacity: 0.85 }, { marginTop: 10 }]}>
                     <LinearGradient colors={theme.gradients.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={styles.subBtn}>
-                      <Text style={styles.subBtnText}>Suscribirse</Text>
+                      <Text style={styles.subBtnText}>{p.trial ? 'Probar gratis' : 'Suscribirse'}</Text>
                     </LinearGradient>
                   </Pressable>
+                  {p.trial ? (
+                    // Condiciones de la prueba visibles junto al botón (requisito de Google Play)
+                    <Text style={styles.trialNote}>
+                      Luego {p.priceString}{p.period}. Cancela antes de que termine la prueba y no se te cobra.
+                    </Text>
+                  ) : null}
                 </View>
               );
             })}
@@ -175,11 +182,11 @@ export default function Premium() {
         </View>
 
         <Pressable
-          onPress={() => Linking.openURL(`https://wa.me/${WHATSAPP}`)}
+          onPress={openSupportWhatsApp}
           style={({ pressed }) => [styles.whatsapp, pressed && { opacity: 0.85 }]}
         >
           <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-          <Text style={styles.whatsappText}>Contáctanos por WhatsApp</Text>
+          <Text style={styles.whatsappText}>{SUPPORT_LABEL}</Text>
         </Pressable>
       </ScrollView>
     </View>
@@ -205,6 +212,8 @@ const styles = StyleSheet.create({
   planName: { color: theme.colors.text, fontSize: 15, fontWeight: '800' },
   planPrice: { color: theme.colors.primary, fontSize: 22, fontWeight: '900', marginTop: 6 },
   planPeriod: { color: theme.colors.muted, fontSize: 11 },
+  trialTag: { color: theme.colors.green, fontSize: 12, fontWeight: '800', marginTop: 6 },
+  trialNote: { color: theme.colors.muted, fontSize: 10, textAlign: 'center', marginTop: 6 },
   subBtn: { borderRadius: theme.radius.md, paddingVertical: 11, paddingHorizontal: 18, alignItems: 'center' },
   subBtnText: { color: theme.colors.onPrimary, fontWeight: '800', fontSize: 14 },
   restore: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: theme.colors.card, borderColor: theme.colors.border, borderWidth: 1, borderRadius: theme.radius.md, paddingVertical: 13 },

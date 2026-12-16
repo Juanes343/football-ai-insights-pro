@@ -4,6 +4,8 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '@/hooks/useAuth';
 import { NeuralBg } from '@/components/NeuralBg';
 import { Card, Muted } from '@/components/ui';
+import { DeleteAccountButton } from '@/components/DeleteAccount';
+import { openSupportWhatsApp, SUPPORT_LABEL } from '@/lib/support';
 import { theme } from '@/lib/theme';
 
 export default function Profile() {
@@ -36,9 +38,17 @@ export default function Profile() {
           <Ionicons name="chevron-forward" size={18} color={theme.colors.muted} />
         </Pressable>
 
+        <Pressable onPress={openSupportWhatsApp} style={({ pressed }) => [styles.menuRow, pressed && { opacity: 0.8 }]}>
+          <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
+          <Text style={styles.menuText}>{SUPPORT_LABEL}</Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.muted} />
+        </Pressable>
+
         <Pressable style={({ pressed }) => [styles.logout, pressed && { opacity: 0.8 }]} onPress={logout}>
           <Text style={styles.logoutText}>Cerrar sesión</Text>
         </Pressable>
+
+        <DeleteAccountButton isPremium={isPremium} />
       </ScrollView>
     </View>
   );

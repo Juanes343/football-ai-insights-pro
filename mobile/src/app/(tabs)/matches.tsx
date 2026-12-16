@@ -10,7 +10,8 @@ import { NeuralBg } from '@/components/NeuralBg';
 import { Loading, Empty, Card } from '@/components/ui';
 import { theme } from '@/lib/theme';
 import { translateLeague } from '@/lib/leagues';
-import type { Match } from '@/types';
+import { useFavorites } from '@/hooks/useFavorites';
+import type { League, Match } from '@/types';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -39,12 +40,13 @@ function byStatus(m: Match, f: StatusFilter) {
   return m.status === 'FINISHED';
 }
 
-interface LeagueGroup { externalId: number; name: string; country: string; logo: string | null; matches: Match[] }
+interface LeagueGroup { externalId: number; name: string; country: string; logo: string | null; league: League; matches: Match[] }
 
 export default function Matches() {
   const [offset, setOffset] = useState(0); // días desde hoy
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<StatusFilter>('all');
+  const fav = useFavorites();
 
   const selectedDate = addDays(new Date(), offset);
   const dateStr = format(selectedDate, 'yyyy-MM-dd');
@@ -63,19 +65,27 @@ export default function Matches() {
     const map = new Map<number, LeagueGroup>();
     for (const m of list) {
       const id = m.league?.externalId ?? 0;
-      if (!map.has(id)) map.set(id, { externalId: id, name: m.league?.name ?? '', country: m.league?.country ?? '', logo: m.league?.logo ?? null, matches: [] });
+      if (!map.has(id)) map.set(id, { externalId: id, name: m.league?.name ?? '', country: m.league?.country ?? '', logo: m.league?.logo ?? null, league: m.league, matches: [] });
       map.get(id)!.matches.push(m);
     }
     const all = Array.from(map.values());
     all.forEach((g) => g.matches.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()));
-    const featured = all
+    // Favoritos primero: partidos de mis equipos y luego mis ligas.
+    const favTeamMatches = list
+      .filter((m) => fav.teamIds.has(m.homeTeam.externalId) || fav.teamIds.has(m.awayTeam.externalId))
+      .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+    const favLeagues = all
+      .filter((g) => fav.leagueIds.has(g.externalId))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const others = all.filter((g) => !fav.leagueIds.has(g.externalId));
+    const featured = others
       .filter((g) => FEATURED.includes(g.externalId))
       .sort((a, b) => FEATURED.indexOf(a.externalId) - FEATURED.indexOf(b.externalId));
-    const rest = all
+    const rest = others
       .filter((g) => !FEATURED.includes(g.externalId))
       .sort((a, b) => b.matches.length - a.matches.length || a.name.localeCompare(b.name));
-    return { featured, rest, total: list.length };
-  }, [day.data, dayNext.data, dateStr, query, filter]);
+    return { favTeamMatches, favLeagues, featured, rest, total: list.length };
+  }, [day.data, dayNext.data, dateStr, query, filter, fav.teamIds, fav.leagueIds]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -124,13 +134,39 @@ export default function Matches() {
         <Card><Empty>{query || filter !== 'all' ? 'Sin coincidencias.' : 'No hay partidos para esta fecha.'}</Empty></Card>
       ) : (
         <View style={{ gap: 14 }}>
-          {groups.featured.length > 0 ? (
+          {groups.favTeamMatches.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <View style={styles.secHead}>
+                <Ionicons name="heart" size={15} color={theme.colors.red} />
+                <Text style={styles.secTitle}>Mis equipos</Text>
+              </View>
+              <View>{groups.favTeamMatches.map((m) => <MatchCard key={m.id} match={m} />)}</View>
+            </View>
+          ) : null}
+
+          {groups.favLeagues.length > 0 ? (
             <View style={{ gap: 8 }}>
               <View style={styles.secHead}>
                 <Ionicons name="star" size={15} color={theme.colors.gold} />
+                <Text style={styles.secTitle}>Mis ligas</Text>
+              </View>
+              {groups.favLeagues.map((g) => <LeagueGroupRow key={g.externalId} group={g} fav={fav} defaultOpen />)}
+            </View>
+          ) : null}
+
+          {fav.enabled && fav.teamIds.size === 0 && fav.leagueIds.size === 0 ? (
+            <Text style={styles.favTip}>
+              Consejo: toca ☆ en una liga o «Seguir» en un equipo (dentro del partido) para verlos siempre primero.
+            </Text>
+          ) : null}
+
+          {groups.featured.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <View style={styles.secHead}>
+                <Ionicons name="flame" size={15} color={theme.colors.gold} />
                 <Text style={styles.secTitle}>Ligas destacadas</Text>
               </View>
-              {groups.featured.map((g) => <LeagueGroupRow key={g.externalId} group={g} defaultOpen />)}
+              {groups.featured.map((g) => <LeagueGroupRow key={g.externalId} group={g} fav={fav} defaultOpen />)}
             </View>
           ) : null}
 
@@ -140,7 +176,7 @@ export default function Matches() {
                 <Ionicons name="trophy" size={15} color={theme.colors.primary} />
                 <Text style={styles.secTitle}>Ligas</Text>
               </View>
-              {groups.rest.map((g) => <LeagueGroupRow key={g.externalId} group={g} />)}
+              {groups.rest.map((g) => <LeagueGroupRow key={g.externalId} group={g} fav={fav} />)}
             </View>
           ) : null}
         </View>
@@ -150,8 +186,9 @@ export default function Matches() {
   );
 }
 
-function LeagueGroupRow({ group, defaultOpen }: { group: LeagueGroup; defaultOpen?: boolean }) {
+function LeagueGroupRow({ group, defaultOpen, fav }: { group: LeagueGroup; defaultOpen?: boolean; fav: ReturnType<typeof useFavorites> }) {
   const [open, setOpen] = useState(!!defaultOpen);
+  const isFav = fav.isFavoriteLeague(group.externalId);
   const hasLive = group.matches.some((m) => m.status === 'LIVE');
   return (
     <View>
@@ -168,6 +205,16 @@ function LeagueGroupRow({ group, defaultOpen }: { group: LeagueGroup; defaultOpe
           <Text style={styles.leagueCountry} numberOfLines={1}>{group.country}</Text>
         </View>
         {hasLive ? <View style={styles.liveDot} /> : null}
+        {fav.enabled && group.league ? (
+          <Pressable
+            onPress={() => fav.toggleLeague(group.league)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={isFav ? 'Quitar liga de favoritas' : 'Marcar liga como favorita'}
+          >
+            <Ionicons name={isFav ? 'star' : 'star-outline'} size={18} color={isFav ? theme.colors.gold : theme.colors.muted} />
+          </Pressable>
+        ) : null}
         <View style={styles.countBadge}>
           <Text style={styles.countText}>{group.matches.length}</Text>
         </View>
@@ -195,6 +242,7 @@ const styles = StyleSheet.create({
   chipTextActive: { color: theme.colors.onPrimary, fontWeight: '700' },
   secHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   secTitle: { color: theme.colors.text, fontSize: 15, fontWeight: '800' },
+  favTip: { color: theme.colors.muted, fontSize: 12, lineHeight: 17 },
   leagueRow: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: theme.colors.card, borderColor: theme.colors.border, borderWidth: 1, borderRadius: theme.radius.md, padding: 12 },
   leagueLogo: { width: 26, height: 26 },
   leagueName: { color: theme.colors.text, fontSize: 14, fontWeight: '700' },

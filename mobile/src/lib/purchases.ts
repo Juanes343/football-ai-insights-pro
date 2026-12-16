@@ -55,7 +55,30 @@ export interface RCPackage {
   title: string;
   priceString: string;
   period: string;
+  /** Texto de la prueba gratis (ej. "7 días gratis") si el plan tiene una oferta de prueba; si no, null. */
+  trial: string | null;
   raw: any;
+}
+
+const UNIT_DAYS: Record<string, number> = { DAY: 1, WEEK: 7, MONTH: 30, YEAR: 365 };
+
+/**
+ * Detecta la prueba gratis configurada en Play Console (oferta "free trial" del plan base).
+ * Android: product.defaultOption.freePhase.billingPeriod { unit, value }.
+ * Respaldo (iOS / versiones antiguas): product.introPrice con precio 0.
+ */
+function trialLabel(product: any): string | null {
+  const free = product?.defaultOption?.freePhase?.billingPeriod;
+  let unit: string | undefined = free?.unit;
+  let value: number | undefined = free?.value;
+  if (!value && product?.introPrice && Number(product.introPrice.price) === 0) {
+    unit = product.introPrice.periodUnit;
+    value = product.introPrice.periodNumberOfUnits;
+  }
+  if (!unit || !value) return null;
+  if (unit === 'MONTH') return value === 1 ? '1 mes gratis' : `${value} meses gratis`;
+  const days = value * (UNIT_DAYS[unit] ?? 1);
+  return `${days} ${days === 1 ? 'día' : 'días'} gratis`;
 }
 
 const periodLabel = (type?: string) => {
@@ -79,6 +102,7 @@ export async function getPackages(): Promise<RCPackage[]> {
       title: p.product?.title?.replace(/\(.*\)/, '').trim() || p.identifier,
       priceString: p.product?.priceString ?? '',
       period: periodLabel(p.packageType),
+      trial: trialLabel(p.product),
       raw: p,
     }));
   } catch {

@@ -82,7 +82,20 @@ export function useAuth() {
     }
   }
 
-  return { user, isLoading, loginMutation, registerMutation, googleSignIn, logout };
+  /** Borra la cuenta en el servidor (y sus datos en cascada) y cierra la sesión local. */
+  async function deleteAccount(): Promise<{ ok: boolean; error?: string }> {
+    try {
+      await api.delete('/users/account');
+    } catch {
+      return { ok: false, error: 'No se pudo eliminar la cuenta. Revisa tu conexión e inténtalo de nuevo.' };
+    }
+    await storeLogout();
+    qc.clear();
+    router.replace('/login');
+    return { ok: true };
+  }
+
+  return { user, isLoading, loginMutation, registerMutation, googleSignIn, logout, deleteAccount };
 }
 
 /** Hidrata el estado de sesión al iniciar la app. */
