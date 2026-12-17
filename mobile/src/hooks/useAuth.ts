@@ -6,6 +6,7 @@ import * as Linking from 'expo-linking';
 import { api } from '@/lib/api';
 import { API_URL } from '@/lib/config';
 import { useAuthStore } from '@/store/auth';
+import { forgetPushToken } from '@/lib/notifications';
 import type { AuthTokens, User } from '@/types';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -71,6 +72,7 @@ export function useAuth() {
   }
 
   async function logout() {
+    await forgetPushToken(); // este dispositivo deja de recibir avisos de esta cuenta
     try {
       await api.post('/auth/logout');
     } catch {

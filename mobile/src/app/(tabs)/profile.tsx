@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { NeuralBg } from '@/components/NeuralBg';
 import { Card, Muted } from '@/components/ui';
 import { DeleteAccountButton } from '@/components/DeleteAccount';
+import { NotificationsToggle } from '@/components/NotificationsToggle';
 import { openSupportWhatsApp, SUPPORT_LABEL } from '@/lib/support';
 import { theme } from '@/lib/theme';
 
@@ -37,6 +38,8 @@ export default function Profile() {
           <Text style={styles.menuText}>{isPremium ? 'Mi suscripción' : 'Hazte Premium'}</Text>
           <Ionicons name="chevron-forward" size={18} color={theme.colors.muted} />
         </Pressable>
+
+        <NotificationsToggle />
 
         <Pressable onPress={openSupportWhatsApp} style={({ pressed }) => [styles.menuRow, pressed && { opacity: 0.8 }]}>
           <Ionicons name="logo-whatsapp" size={20} color="#25D366" />

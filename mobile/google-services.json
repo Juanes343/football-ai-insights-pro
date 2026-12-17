@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "29321776783",
+    "project_id": "prosoccer-ai-6103c",
+    "storage_bucket": "prosoccer-ai-6103c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:29321776783:android:15a47d3debe97e408e6afa",
+        "android_client_info": {
+          "package_name": "com.footballai.insights"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpHPKyNlRROjWY_-q4_ybX3ortVYv8KYQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -109,3 +109,54 @@ export function pickAccuracyToShow(s?: AccuracySummary) {
   if (l.highConfidence && ok(l.highConfidence)) return { ...l.highConfidence, scope: 'high' as const, days: l.days };
   return null;
 }
+
+export interface FormItem {
+  result: 'W' | 'D' | 'L';
+  goalsFor: number;
+  goalsAgainst: number;
+  home: boolean;
+  opponent: string;
+  opponentLogo: string | null;
+  date: string | null;
+}
+export interface TeamTrends {
+  matches: number;
+  avgGoalsFor: number;
+  avgGoalsAgainst: number;
+  over25: number;
+  btts: number;
+  cleanSheets: number;
+  failedToScore: number;
+  wins: number;
+}
+interface SourceProbs { homeWinProb: number; drawProb: number; awayWinProb: number }
+export interface AdvancedAnalysis {
+  form: { home: FormItem[]; away: FormItem[] };
+  trends: { home: TeamTrends | null; away: TeamTrends | null };
+  h2h: {
+    matches: { date: string | null; home: string; away: string; homeGoals: number; awayGoals: number }[];
+    homeWins: number;
+    draws: number;
+    awayWins: number;
+  };
+  sources: {
+    model: SourceProbs | null;
+    api: SourceProbs | null;
+    market: { home: number; draw: number; away: number } | null;
+  } | null;
+  expectedGoals: { home: number | null; away: number | null; mostLikelyScore: string | null } | null;
+}
+
+/** Análisis avanzado (solo Premium: el backend responde 403 a usuarios gratis). */
+export function useAdvancedAnalysis(externalId: number, enabled: boolean) {
+  return useQuery<AdvancedAnalysis>({
+    queryKey: ['advanced', externalId],
+    queryFn: async () => {
+      const { data } = await api.get<ApiResponse<AdvancedAnalysis>>(`/predictions/advanced/${externalId}`);
+      return data.data;
+    },
+    enabled: enabled && !!externalId,
+    staleTime: 30 * 60_000,
+    retry: 1,
+  });
+}

@@ -13,6 +13,7 @@ import { NeuralBg } from '@/components/NeuralBg';
 import { ConfidenceRing, ProbBars1X2, TrendChart } from '@/components/Charts';
 import { Card, Loading, Empty, Muted } from '@/components/ui';
 import { SharePrediction } from '@/components/SharePrediction';
+import { AdvancedAnalysis } from '@/components/AdvancedAnalysis';
 import { trackPredictionView } from '@/lib/review';
 import { useFavorites } from '@/hooks/useFavorites';
 import type { Team as TeamT } from '@/types';
@@ -144,6 +145,16 @@ export default function MatchDetail() {
                 ) : null}
               </>
             )}
+
+            {/* Forma, tendencias, historial y desglose del pronóstico (Premium; candado si es gratis) */}
+            {match.data ? (
+              <AdvancedAnalysis
+                externalId={externalId}
+                premium={!!prediction.data.premium}
+                homeName={match.data.homeTeam.name}
+                awayName={match.data.awayTeam.name}
+              />
+            ) : null}
 
             {/* Detalle del modelo (1X2, marcador, 2ª opinión) — básico, siempre visible */}
             <PredictionCard prediction={prediction.data} />

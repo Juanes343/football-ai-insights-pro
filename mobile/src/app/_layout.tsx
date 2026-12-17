@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useHydrateAuth } from '@/hooks/useAuth';
+import { PushBridge } from '@/components/PushBridge';
 import { theme } from '@/lib/theme';
 
 export default function RootLayout() {
@@ -21,6 +22,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <QueryClientProvider client={client}>
           <StatusBar style="light" />
+          <PushBridge />
           <Stack
             screenOptions={{
               headerStyle: { backgroundColor: theme.colors.bg },

@@ -15,7 +15,8 @@ const BENEFITS = [
   { t: 'Análisis avanzado con IA', d: 'En ligas destacadas y el Mundial 2026.' },
   { t: 'Top AI sin límite', d: 'Las mejores predicciones de alta confianza, sin tope diario.' },
   { t: 'Estadísticas proyectadas', d: 'Córners, faltas, tarjetas, remates, goles y ambos marcan con la probabilidad estimada por la IA.' },
-  { t: 'Análisis y tendencia', d: 'Explicación de cada pronóstico + tendencia de gol.' },
+  { t: 'Forma y tendencias', d: 'Últimos 5 partidos, goles, ambos marcan, +2.5 y porterías a cero de cada equipo, más el historial entre ambos.' },
+  { t: 'Cómo se construyó el pronóstico', d: 'Lo que dice nuestro modelo, las estadísticas de API-Football y el consenso del mercado, por separado.' },
   { t: 'Sin publicidad', d: 'Experiencia limpia y enfocada.' },
 ];
 
