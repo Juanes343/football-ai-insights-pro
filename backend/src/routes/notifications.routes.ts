@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import * as ctrl from '../controllers/notifications.controller';
-import { authenticate } from '../middleware/auth';
+import { authenticate, optionalAuthenticate } from '../middleware/auth';
 
 const router = Router();
+
+// Push (Expo): van antes de '/:id' para que DELETE /push-token no lo capture esa ruta.
+router.post('/push-token', optionalAuthenticate, ctrl.registerPushToken);
+router.delete('/push-token', ctrl.removePushToken);
 
 router.get('/', authenticate, ctrl.getNotifications);
 router.patch('/:id/read', authenticate, ctrl.markAsRead);

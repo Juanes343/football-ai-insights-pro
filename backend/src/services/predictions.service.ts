@@ -8,6 +8,7 @@ import { cacheService } from './cache.service';
 import { logger } from '../utils/logger';
 import { config } from '../config';
 import { PredictionOutcome } from '@prisma/client';
+import { fixMojibake } from '../utils/text';
 
 type Probs3 = { home: number; draw: number; away: number };
 
@@ -53,11 +54,11 @@ export function serializePrediction(p: any): any {
     over25: p.over25Prob ?? null,
     modelVersion: p.modelVersion ?? null,
     provider: p.provider ?? 'model',
-    advice: p.advice ?? null,
+    advice: fixMojibake(p.advice),
     comparison: p.comparison ?? null,
     secondOpinion: legacySecondOpinion(p.secondOpinion),
     // Desglose completo por fuente (modelo / API / mercado) para clientes nuevos.
-    sources: p.secondOpinion?.model ? p.secondOpinion : null,
+    sources: p.secondOpinion && 'model' in p.secondOpinion ? p.secondOpinion : null,
     createdAt: p.createdAt,
     match: p.match
       ? {
@@ -400,7 +401,7 @@ class PredictionsService {
     const d = parseFloat(pct.draw) || 0;
     const a = parseFloat(pct.away) || 0;
     const total = h + d + a;
-    const advice: string = raw?.predictions?.advice || '';
+    const advice: string = fixMojibake(raw?.predictions?.advice) || '';
     const allEqual = pct.home === pct.draw && pct.draw === pct.away;
 
     if (total <= 0 || allEqual || !advice || advice === 'No predictions available') {
@@ -647,27 +648,44 @@ class PredictionsService {
     });
   }
 
+  /**
+   * Análisis avanzado (Premium): forma reciente, tendencias de cada equipo, historial
+   * directo y cómo se construyó el pronóstico (modelo / API / mercado).
+   * Las llamadas al API son las mismas que usa la predicción y quedan en caché 6 h.
+   */
   async getAdvancedPrediction(fixtureId: number) {
-    const base = await this.getPredictionForMatch(fixtureId);
     const match = await matchesService.getMatchById(fixtureId);
-    const [homeRecent, awayRecent] = await Promise.all([
-      match ? this.getTeamForm(match.homeTeam.externalId) : Promise.resolve([]),
-      match ? this.getTeamForm(match.awayTeam.externalId) : Promise.resolve([]),
-    ]);
-    return { ...base as object, homeForm: homeRecent, awayForm: awayRecent };
-  }
+    if (!match) return null;
+    const homeId = match.homeTeam.externalId;
+    const awayId = match.awayTeam.externalId;
 
-  private async getTeamForm(teamId: number) {
-    const matches = await prisma.match.findMany({
-      where: {
-        OR: [{ homeTeam: { externalId: teamId } }, { awayTeam: { externalId: teamId } }],
-        status: 'FINISHED',
-      },
-      orderBy: { kickoff: 'desc' },
-      take: 10,
-      include: { homeTeam: true, awayTeam: true },
-    });
-    return matches;
+    const [base, homeLast, awayLast, h2hRaw] = await Promise.all([
+      this.getPredictionForMatch(fixtureId).catch(() => null),
+      apiFootballService.getTeamLastMatches(homeId, 15).catch(() => []),
+      apiFootballService.getTeamLastMatches(awayId, 15).catch(() => []),
+      apiFootballService.getHeadToHead(homeId, awayId).catch(() => []),
+    ]);
+
+    const byDateDesc = (arr: any) =>
+      (Array.isArray(arr) ? arr : [])
+        .filter((f: any) => f?.goals?.home != null && f?.goals?.away != null)
+        .sort((a: any, b: any) => new Date(b.fixture?.date).getTime() - new Date(a.fixture?.date).getTime());
+
+    const homeMatches = byDateDesc(homeLast).slice(0, 10);
+    const awayMatches = byDateDesc(awayLast).slice(0, 10);
+    const h2h = byDateDesc(h2hRaw).slice(0, 5);
+
+    const serialized = base ? serializePrediction(base) : null;
+    return {
+      fixtureId,
+      form: { home: teamForm(homeMatches, homeId).slice(0, 5), away: teamForm(awayMatches, awayId).slice(0, 5) },
+      trends: { home: teamTrends(homeMatches, homeId), away: teamTrends(awayMatches, awayId) },
+      h2h: headToHead(h2h, homeId, awayId),
+      sources: serialized?.sources ?? null,
+      expectedGoals: serialized
+        ? { home: serialized.expectedHomeGoals, away: serialized.expectedAwayGoals, mostLikelyScore: serialized.mostLikelyScore }
+        : null,
+    };
   }
 
   async getTrends() {
@@ -691,3 +709,68 @@ class PredictionsService {
 }
 
 export const predictionsService = new PredictionsService();
+
+// ── Helpers del análisis avanzado ─────────────────────────────────────────────
+
+function teamForm(fixtures: any[], teamId: number) {
+  return fixtures.map((f) => {
+    const isHome = f.teams?.home?.id === teamId;
+    const gf = isHome ? f.goals.home : f.goals.away;
+    const ga = isHome ? f.goals.away : f.goals.home;
+    const opp = isHome ? f.teams?.away : f.teams?.home;
+    return {
+      result: gf > ga ? 'W' : gf === ga ? 'D' : 'L',
+      goalsFor: gf,
+      goalsAgainst: ga,
+      home: isHome,
+      opponent: fixMojibake(opp?.name) ?? '',
+      opponentLogo: opp?.logo ?? null,
+      date: f.fixture?.date ?? null,
+    };
+  });
+}
+
+function teamTrends(fixtures: any[], teamId: number) {
+  const n = fixtures.length;
+  if (n === 0) return null;
+  let gf = 0, ga = 0, over25 = 0, btts = 0, clean = 0, blank = 0, wins = 0;
+  for (const m of teamForm(fixtures, teamId)) {
+    gf += m.goalsFor;
+    ga += m.goalsAgainst;
+    if (m.goalsFor + m.goalsAgainst >= 3) over25++;
+    if (m.goalsFor > 0 && m.goalsAgainst > 0) btts++;
+    if (m.goalsAgainst === 0) clean++;
+    if (m.goalsFor === 0) blank++;
+    if (m.result === 'W') wins++;
+  }
+  const pct = (x: number) => x / n;
+  return {
+    matches: n,
+    avgGoalsFor: gf / n,
+    avgGoalsAgainst: ga / n,
+    over25: pct(over25),
+    btts: pct(btts),
+    cleanSheets: pct(clean),
+    failedToScore: pct(blank),
+    wins: pct(wins),
+  };
+}
+
+function headToHead(fixtures: any[], homeId: number, awayId: number) {
+  let homeWins = 0, draws = 0, awayWins = 0;
+  const matches = fixtures.map((f) => {
+    const hg = f.goals.home, ag = f.goals.away;
+    const winnerId = hg > ag ? f.teams?.home?.id : ag > hg ? f.teams?.away?.id : null;
+    if (winnerId == null) draws++;
+    else if (winnerId === homeId) homeWins++;
+    else if (winnerId === awayId) awayWins++;
+    return {
+      date: f.fixture?.date ?? null,
+      home: fixMojibake(f.teams?.home?.name) ?? '',
+      away: fixMojibake(f.teams?.away?.name) ?? '',
+      homeGoals: hg,
+      awayGoals: ag,
+    };
+  });
+  return { matches, homeWins, draws, awayWins };
+}

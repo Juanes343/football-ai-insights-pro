@@ -83,6 +83,7 @@ model User {
   favoriteLeagues   FavoriteLeague[]
   notifications     Notification[]
   refreshTokens     RefreshToken[]
+  pushTokens        PushToken[]
 
   @@map("users")
 }
@@ -455,4 +456,29 @@ model FavoriteLeague {
 
   @@unique([userId, leagueId])
   @@map("favorite_leagues")
+}
+
+// ─────────────────────────────────────────────────────────────────
+// PUSH NOTIFICATIONS (Expo)
+// ─────────────────────────────────────────────────────────────────
+
+model PushToken {
+  id        String   @id @default(cuid())
+  token     String   @unique // ExponentPushToken[...]
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("push_tokens")
+}
+
+// Evita enviar dos veces la misma notificación (clave = tipo + partido/día + usuario)
+model PushLog {
+  key       String   @id
+  createdAt DateTime @default(now())
+
+  @@map("push_logs")
 }

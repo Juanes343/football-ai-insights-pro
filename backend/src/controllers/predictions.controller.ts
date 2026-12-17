@@ -57,7 +57,9 @@ export async function getModelMetrics(_req: Request, res: Response, next: NextFu
 export async function getAdvancedPrediction(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const matchId = parseInt(req.params.matchId);
+    if (!matchId) throw new AppError('Partido inválido', 400);
     const prediction = await predictionsService.getAdvancedPrediction(matchId);
+    if (!prediction) throw new AppError('Partido no encontrado', 404);
     res.json({ success: true, data: prediction });
   } catch (err) { next(err); }
 }

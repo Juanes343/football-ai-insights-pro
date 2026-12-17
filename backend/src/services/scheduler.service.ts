@@ -1,6 +1,7 @@
 import { matchesService } from './matches.service';
 import { predictionsService } from './predictions.service';
 import { aiService } from './ai.service';
+import { runFavoriteKickoffAlerts, runDailyDigest, cleanupPushLogs } from './pushJobs.service';
 import { emitMatchUpdate, emitGoal, emitMatchStatus, emitStandingsUpdate, connectedClients } from './websocket.service';
 import { apiFootballService } from './apiFootball.service';
 import { prisma } from '../db/prisma';
@@ -103,6 +104,20 @@ export function startSchedulers() {
         logger.error('Prediction scheduler error:', err);
       }
     }, 3_600_000)
+  );
+
+  // ── Notificaciones push cada 15 min (solo BD, sin cuota de API-Football) ──
+  let pushTick = 0;
+  intervals.push(
+    setInterval(async () => {
+      try {
+        await runFavoriteKickoffAlerts();
+        await runDailyDigest();
+        if (pushTick++ % 96 === 0) await cleanupPushLogs(); // ~1 vez al día
+      } catch (err) {
+        logger.error('Push scheduler error:', err);
+      }
+    }, 15 * 60_000)
   );
 
   // ── Update prediction results every 6 hours ───────────────
